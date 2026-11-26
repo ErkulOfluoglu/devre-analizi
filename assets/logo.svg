@@ -1,19 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Devre Analizi logosu">
-  <title>Devre Analizi</title>
-  <!-- "Kitap": sayfaları devre yolu olan açık bir kitap -->
-  <rect x="8" y="8" width="1008" height="1008" rx="228" fill="#1D1D1F" stroke="#3A3A3C" stroke-width="16"/>
-  <g fill="none" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M512 300C430 250 300 240 210 262V722C300 700 430 710 512 760Z"/>
-    <path d="M512 300C594 250 724 240 814 262V722C724 700 594 710 512 760Z"/>
-  </g>
-  <g fill="none" stroke="#5AA9FF" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M600 420H720V560H610"/>
-    <path d="M290 560H440"/>
-  </g>
-  <g fill="none" stroke="#5AA9FF" stroke-width="30" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M274 420H330M442 420H462"/>
-    <rect x="330" y="394" width="112" height="52" rx="12"/>
-  </g>
-  <circle cx="600" cy="420" r="26" fill="#5AA9FF"/>
-  <circle cx="610" cy="560" r="26" fill="#5AA9FF"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Devre Analizi logosu: osiloskop ekranı ve tarama izi (klasik fosfor yeşili).
+       48 px ve üstü için. 32 px ve altı için sadeleştirilmiş çizim: logo-small.svg -->
+  <!-- Zemin + ince açık kenar: koyu görev çubuğunda da kenar seçilsin -->
+  <rect x="4" y="4" width="248" height="248" rx="58" fill="#24352B"/>
+  <rect x="9" y="9" width="238" height="238" rx="53" fill="#0A100C"/>
+  <!-- Ekran çerçevesi ve 4x3 ızgara -->
+  <rect x="44" y="60" width="168" height="136" rx="26" fill="none" stroke="#1F4A33" stroke-width="10"/>
+  <path d="M86 60 V196 M128 60 V196 M170 60 V196 M44 105 H212 M44 151 H212" stroke="#1F4A33" stroke-width="5"/>
+  <!-- Tarama izi: düz - üst tümsek - merkez - alt tümsek - düz -->
+  <path d="M34 128 H70 C 82 128, 86 86, 99 86 C 112 86, 116 128, 128 128 C 140 128, 144 170, 157 170 C 170 170, 174 128, 186 128 H222"
+        fill="none" stroke="#3DFF8F" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- İmleç noktası -->
+  <circle cx="128" cy="128" r="11" fill="#FFFFFF"/>
 </svg>
