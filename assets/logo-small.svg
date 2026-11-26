@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
   <!-- Devre Analizi logosu, 32 px ve altı için sadeleştirilmiş çizim:
-       ızgara yok, çerçeve ve iz kalın; 16 px'te de ekran ve dalga seçilsin. -->
+       ızgara ve parlama yok, çerçeve ve iz kalın; 16 px'te de ekran ve dalga seçilsin. -->
   <rect x="4" y="4" width="248" height="248" rx="58" fill="#24352B"/>
   <rect x="12" y="12" width="232" height="232" rx="50" fill="#0A100C"/>
   <rect x="44" y="56" width="168" height="144" rx="28" fill="none" stroke="#2E6B4A" stroke-width="18"/>
-  <path d="M30 128 H66 C 80 128, 84 78, 99 78 C 114 78, 116 128, 128 128 C 140 128, 142 178, 157 178 C 172 178, 176 128, 190 128 H226"
+  <path d="M30 128 H66 C 80 128, 84 78, 99 78 C 114 78, 117 108, 128 128 C 139 148, 142 178, 157 178 C 172 178, 176 128, 190 128 H222"
         fill="none" stroke="#3DFF8F" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="222" cy="128" r="16" fill="#E8FFF1"/>
 </svg>
