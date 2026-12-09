@@ -676,7 +676,7 @@ public class DiodeTypesTests
     [Fact]
     public void ExampleCircuits_AppendsThreeNewExamplesAtEndWithExpectedNetlists()
     {
-        Assert.Equal(18, ExampleCircuits.All.Count);
+        Assert.Equal(19, ExampleCircuits.All.Count);
         Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.DcRedLedWithResistor, ExampleCircuits.All[13]);
         Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.DcPhotodiodeLightSwitch, ExampleCircuits.All[14]);
         Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.AcVaricapResonance, ExampleCircuits.All[15]);

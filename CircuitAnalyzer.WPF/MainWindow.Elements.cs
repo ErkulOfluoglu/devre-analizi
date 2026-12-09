@@ -117,6 +117,16 @@ namespace CircuitAnalyzer.WPF
             BeginPlacement(t, $"{t.Id} (Transformatör) eklendi — Sürükle/Sağ-tık/Çift-tık");
         }
 
+        private void BtnAddCenterTap_Click(object sender, RoutedEventArgs e)
+        {
+            var ct = new CenterTapTransformer
+            {
+                Id = $"T{_transformerCounter + 1}"
+            };
+
+            BeginPlacement(ct, $"{ct.Id} (Orta uçlu trafo — {ct.FormatDisplayValue()}) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
         private void BtnAddThreePhaseLoad_Click(object sender, RoutedEventArgs e)
         {
             var load = new ThreePhaseLoad

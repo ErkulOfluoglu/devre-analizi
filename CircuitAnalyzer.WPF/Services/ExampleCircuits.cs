@@ -73,6 +73,7 @@ namespace CircuitAnalyzer.WPF.Services
             AcVaricapResonance,
             DcTunnelDiodeThreePoints,
             DcTunnelDiodeSinglePoint,
+            AcCenterTapFullWaveRectifierSi,
         };
 
         // ═══════════════════════════════════════════════════════
@@ -605,5 +606,40 @@ namespace CircuitAnalyzer.WPF.Services
             new VoltageSource { Value = 1 }, "V1",
             new Resistor { Value = 50 }, "R1",
             new Diode(DiodeModel.Tunnel), "D1");
+
+        /// <summary>
+        /// Orta uçlu tam dalga doğrultucu (Si): T1 (2×12 V etkin, 50 Hz) → D1 (a→çıkış), D2 (b→çıkış) →
+        /// R1 = 1 kΩ (çıkış→orta uç c), GND1 orta uçta. Her iki yarı periyotta da yükten aynı yönde akım geçer.
+        /// </summary>
+        public static ExampleCircuit AcCenterTapFullWaveRectifierSi()
+        {
+            var c = new ExampleCircuit
+            {
+                Name = "Orta uçlu tam dalga doğrultucu (Si)",
+                Description = "2×12 V etkin (50 Hz) orta uçlu trafo, D1–D2 Si diyotları ve R1 = 1 kΩ yük. Dalga Şekli ile tam dalga doğrultmayı inceleyin.",
+                SuggestedAnalysisType = AnalysisTypes.Waveform,
+                SuggestedWaveformOutput = "R1",
+            };
+
+            var t1 = c.Add(new CenterTapTransformer
+            {
+                Value = 12,
+                Frequency = 50,
+                ValueKind = AcValueKind.Rms,
+            }, "T1", 80, 140);
+            var d1 = c.Add(new Diode(DiodeModel.Si), "D1", 280, 80);
+            // 180° döndürme: Pins[0] sağdaki çıkış düğümünde, Pins[1] soldaki orta uçta (v_O = V_çıkış − V_c ≥ 0)
+            var r1 = c.Add(new Resistor { Value = 1000 }, "R1", 280, 160, 180);
+            var d2 = c.Add(new Diode(DiodeModel.Si), "D2", 280, 240);
+            var gnd = c.Add(new GroundElement(), "GND1", 220, 200);
+
+            c.Connect(d1.Pins[0], t1.Pins[0]);
+            c.Connect(d2.Pins[0], t1.Pins[2]);
+            c.Connect(d1.Pins[1], r1.Pins[0]);
+            c.Connect(d2.Pins[1], r1.Pins[0]);
+            c.Connect(t1.Pins[1], r1.Pins[1]);
+            c.Connect(r1.Pins[1], gnd.Pins[0]);
+            return c;
+        }
     }
 }

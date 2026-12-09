@@ -451,7 +451,8 @@ namespace CircuitAnalyzer.WPF
                 Terminals = terminals,
                 Frequency = freq,
                 IsPracticeMode = isPractice,
-                PracticeQuestions = _lastResponse.Results?.Practice
+                PracticeQuestions = _lastResponse.Results?.Practice,
+                HasCenterTapInput = Views.AnalysisPanel.IsCenterTapWaveformInput(_elements, _lastResponse.WaveformResult)
             };
 
             var doc = SolutionPrinter.BuildDocument(input);

@@ -218,9 +218,17 @@ def _node(n: str) -> str:
     return "GND" if n == "0" else f"Düğüm {n}"
 
 
+def _display_eid(e: ParsedElement) -> str:
+    """Orta uçlu trafonun gizli alt yarı kimliği öğrenciye asla gösterilmez."""
+    owner = e.params.get("center_tap_of")
+    if owner and e.params.get("half") == "LOWER":
+        return f"{_eid(owner)} (alt yarı)"
+    return _eid(e.id)
+
+
 def describe_element(e: ParsedElement, value_basis: str = "PEAK") -> str:
     t = e.element_type
-    eid = _eid(e.id)
+    eid = _display_eid(e)
     between = f"{_node(e.node_positive)} – {_node(e.node_negative)}"
     p = e.params
     basis_label = "etkin (RMS)" if value_basis == "RMS" else "tepe"
@@ -429,10 +437,11 @@ def current_directions_text(parsed: ParsedCircuit, results: AnalysisResults, is_
     powers = results.power.elements if results.power else {}
     lines = ["AKIM YÖNLERİ VE GÜÇ (program hesapladı; yön ve işaret sorularında bunları aynen kullan):"]
     for e in parsed.elements:
-        ec = results.element_currents.get(e.id)
+        disp_id = _display_eid(e)
+        ec = results.element_currents.get(e.id) or results.element_currents.get(disp_id)
         if ec is None:
             continue
-        eid = _eid(e.id)
+        eid = disp_id
         p, n = _node(e.node_positive), _node(e.node_negative)
         v = ec.value
         if is_dc or isinstance(v, (int, float)):

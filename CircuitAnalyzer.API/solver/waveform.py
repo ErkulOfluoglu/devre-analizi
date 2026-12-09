@@ -25,7 +25,7 @@ from models.response import (
 )
 from parser.netlist_parser import (
     DIODE_TYPES, WAVEFORM_ONLY_SOURCES, ElementType, ParsedCircuit, ParsedElement,
-    element_nodes,
+    element_nodes, is_center_tap_lower,
 )
 from solver.diode import (
     I_TOL, MAX_DIODES, V_TOL, DiodeUnsolvable, _Candidate, _Singular,
@@ -114,6 +114,20 @@ class WaveformSetup:
     v1: float = 0.0
     v2: float = 0.0
     clamper: Optional[ClamperSetup] = None
+    # Orta uçlu trafo sekonderinin alt yarısı (c → b); tek kaynaklı devrede None
+    center_tap_lower: Optional[ParsedElement] = None
+
+    @property
+    def is_center_tap(self) -> bool:
+        return self.center_tap_lower is not None
+
+    @property
+    def source_ids(self) -> Tuple[str, ...]:
+        return (
+            (self.source.id, self.center_tap_lower.id)
+            if self.center_tap_lower is not None
+            else (self.source.id,)
+        )
 
 
 @dataclass
@@ -134,7 +148,7 @@ class WaveformAnalysis:
     summary: WaveformSummary
     pos_peak: Optional[SamplePoint] = None
     neg_peak: Optional[SamplePoint] = None
-    pattern: Optional[str] = None              # "HALF_WAVE" | "BRIDGE" | None
+    pattern: Optional[str] = None              # "HALF_WAVE" | "BRIDGE" | "CENTER_TAP" | None
     pattern_positive: bool = True              # True: çıkış pozitif yarım/tam dalga
     conduction_threshold_v: Optional[float] = None
     conduction_time_s: Optional[float] = None
@@ -145,6 +159,8 @@ class WaveformAnalysis:
     clamper_v_i_min: float = 0.0
     clamper_v_in_cond: float = 0.0
     clamper_v_in_off: float = 0.0
+    center_tap_diodes: Optional[Tuple[ParsedElement, ParsedElement]] = None  # (d_a, d_b)
+    center_tap_diff_thresholds: bool = False   # farklı eşik gerilimleri (ör. Si + Ge) → kitap formülü yok
 
 
 # ═══════════════════════════════════════════════════════
@@ -437,13 +453,24 @@ def detect_waveform_circuit(
             "devrede zamanla değişen (sinüs, kare veya üçgen) gerilim kaynağı yok; "
             "Dalga Şekli yöntemi bir AC/kare/üçgen gerilim kaynağı gerektirir"
         )
-    if len(time_srcs) > 1:
+    # Tek bir zaman kaynağı YA DA aynı orta uçlu trafonun eşfazlı üst/alt yarı çifti kabul edilir
+    center_tap_lower: Optional[ParsedElement] = None
+    if len(time_srcs) == 1:
+        src = time_srcs[0]
+    elif (
+        len(time_srcs) == 2
+        and time_srcs[0].params.get("center_tap_of")
+        and time_srcs[0].params.get("center_tap_of") == time_srcs[1].params.get("center_tap_of")
+        and {time_srcs[0].params.get("half"), time_srcs[1].params.get("half")} == {"UPPER", "LOWER"}
+    ):
+        src = next(e for e in time_srcs if e.params.get("half") == "UPPER")
+        center_tap_lower = next(e for e in time_srcs if e.params.get("half") == "LOWER")
+    else:
         return None, (
             "devrede birden fazla zamanla değişen kaynak var; "
             "Dalga Şekli yöntemi tek bir AC/kare/üçgen gerilim kaynağıyla uygulanır"
         )
 
-    src = time_srcs[0]
     freq = float(src.params.get("frequency", 0.0) or 0.0)
     if freq <= 0.0 and frequency is not None and frequency > 0.0:
         freq = float(frequency)
@@ -455,7 +482,10 @@ def detect_waveform_circuit(
 
     wanted = (waveform_output or "").strip()
     if wanted:
-        output_elem = next((e for e in parsed.elements if e.id.upper() == wanted.upper()), None)
+        output_elem = next(
+            (e for e in parsed.elements if not is_center_tap_lower(e) and e.id.upper() == wanted.upper()),
+            None,
+        )
         if output_elem is None:
             return None, f"“{wanted}” adlı bir eleman devrede yok"
     else:
@@ -474,6 +504,7 @@ def detect_waveform_circuit(
             offset=float(src.params.get("offset", 0.0) or 0.0),
             amplitude=amp,
             phase_deg=float(src.params.get("phase", 0.0) or 0.0),
+            center_tap_lower=center_tap_lower,
         ), ""
 
     if src.element_type == ElementType.AC_SOURCE_SQUARE:
@@ -537,19 +568,34 @@ class _FastSampler:
         self.reps = [g[0] for g in self.groups]
         self.rep_states = [device_states(r) for r in self.reps]
         self.sizes = [len(s) for s in self.rep_states]
+        src_ids = set(setup.source_ids)
         self.base_other = [
             e for e in parsed.elements
-            if e.element_type not in DIODE_TYPES and e.id != setup.source.id
+            if e.element_type not in DIODE_TYPES and e.id not in src_ids
         ]
         self._last_state: Optional[Tuple[int, ...]] = None
 
-    def _dc_source(self, v_in: float) -> ParsedElement:
+    def _dc_sources(self, v_in: float) -> List[ParsedElement]:
+        """Örnek anındaki gerilim kaynakları; orta uçlu trafoda iki yarı aynı v_in ile eşfazlıdır."""
         s = self.setup.source
-        return ParsedElement(
-            id=s.id, element_type=ElementType.DC_SOURCE,
-            node_positive=s.node_positive, node_negative=s.node_negative,
-            value=float(v_in),
-        )
+        v = float(v_in)
+        out = [
+            ParsedElement(
+                id=s.id, element_type=ElementType.DC_SOURCE,
+                node_positive=s.node_positive, node_negative=s.node_negative,
+                value=v,
+            )
+        ]
+        if self.setup.center_tap_lower is not None:
+            lo = self.setup.center_tap_lower
+            out.append(
+                ParsedElement(
+                    id=lo.id, element_type=ElementType.DC_SOURCE,
+                    node_positive=lo.node_positive, node_negative=lo.node_negative,
+                    value=v,
+                )
+            )
+        return out
 
     def _try_state(
         self, base: List[ParsedElement], st: Tuple[int, ...],
@@ -607,8 +653,8 @@ class _FastSampler:
         return 0.0 if abs(v_o) < 1e-9 else v_o
 
     def solve_at(self, v_in: float) -> SamplePoint:
-        src_dc = self._dc_source(v_in)
-        base = self.base_other + [src_dc]
+        src_dcs = self._dc_sources(v_in)
+        base = self.base_other + src_dcs
 
         cand: Optional[_Candidate] = None
         if self._last_state is not None:
@@ -616,9 +662,10 @@ class _FastSampler:
 
         if cand is None:
             # Tam deterministik arama (solver.diode.resolve_states ile aynı sıra)
+            src_map = {s.id: s for s in src_dcs}
             dc_circuit = copy.copy(self.parsed)
             dc_circuit.elements = [
-                src_dc if e.id == self.setup.source.id else e for e in self.parsed.elements
+                src_map.get(e.id, e) for e in self.parsed.elements
             ]
             _, cand, _, _ = resolve_states(dc_circuit)
 
@@ -651,35 +698,94 @@ class _FastSampler:
 
 def _recognize_rectifier(
     setup: WaveformSetup, v_out_max: float, v_out_min: float,
-) -> Tuple[Optional[str], bool, Optional[WaveformBookFormula]]:
+) -> Tuple[
+    Optional[str],
+    bool,
+    Optional[WaveformBookFormula],
+    Optional[Tuple[ParsedElement, ParsedElement]],
+    bool,
+]:
     """
-    Yalnızca SINE (ofsetsiz), DC kaynaksız, tek yüklü ve tüm diyotları aynı normal modelde
-    olan devrelerde kitap yarım dalga / köprü doğrultucu topolojisini tanır.
+    Yalnızca SINE (ofsetsiz), DC kaynaksız, tek yüklü devrelerde kitap doğrultucu topolojilerini
+    (orta uçlu tam dalga, yarım dalga, köprü tam dalga) bağlanışa göre tanır.
     """
     if setup.shape != "SINE" or abs(setup.offset) > 1e-12:
-        return None, True, None
+        return None, True, None, None, False
     if setup.dc_sources or len(setup.resistors) != 1:
-        return None, True, None
+        return None, True, None, None, False
     load = setup.resistors[0]
     if setup.output_elem.id != load.id:
-        return None, True, None
+        return None, True, None, None, False
+
+    v_m = setup.amplitude
+    src = setup.source
+    r_nodes = {load.node_positive, load.node_negative}
+
+    # 0. Orta uçlu tam dalga doğrultucu (yarım dalga ve köprüden önce; orta ucun 0 olması şart değil):
+    #    a ve b uçlarında birer diyot tek çıkış düğümü y'de birleşir, yük y ile orta uç c arasındadır.
+    if setup.is_center_tap and len(setup.diodes) == 2:
+        a = src.node_positive
+        c = src.node_negative
+        b = setup.center_tap_lower.node_negative
+        if c in r_nodes and len(r_nodes) == 2:
+            y = load.node_negative if load.node_positive == c else load.node_positive
+            if y not in (a, b, c):
+                d0, d1 = setup.diodes
+                n0 = {d0.node_positive, d0.node_negative}
+                n1 = {d1.node_positive, d1.node_negative}
+                pair: Optional[Tuple[ParsedElement, ParsedElement]] = None
+                if n0 == {a, y} and n1 == {b, y}:
+                    pair = (d0, d1)
+                elif n0 == {b, y} and n1 == {a, y}:
+                    pair = (d1, d0)
+                if pair is not None:
+                    d_a, d_b = pair
+                    both_to_y = d_a.node_negative == y and d_b.node_negative == y
+                    both_from_y = d_a.node_positive == y and d_b.node_positive == y
+                    models_ok = (
+                        d_a.params["model"] in _CLAMPER_DIODE_MODELS
+                        and d_b.params["model"] in _CLAMPER_DIODE_MODELS
+                    )
+                    if (both_to_y or both_from_y) and models_ok:
+                        vt_a = float(d_a.params["v_t"])
+                        vt_b = float(d_b.params["v_t"])
+                        has_out = max(abs(v_out_max), abs(v_out_min)) > 1e-12
+                        positive = (v_out_max >= abs(v_out_min)) if has_out else both_to_y
+                        if abs(vt_a - vt_b) > 1e-9:
+                            # Farklı eşik gerilimleri (ör. Si + Ge): tek V_T'li kitap formülü uygulanmaz
+                            return "CENTER_TAP", positive, None, (d_a, d_b), True
+                        v_t = vt_a
+                        if v_m <= v_t + V_TOL:
+                            return "CENTER_TAP", both_to_y, None, (d_a, d_b), False
+                        sign = 1.0 if positive else -1.0
+                        val = sign * 0.636 * (v_m - v_t)
+                        prefix = "" if positive else MINUS
+                        if v_t == 0.0:
+                            text = f"V_DC = {prefix}0,636·V_m = {prefix}0,636·{eng(v_m, 'V')} = {eng(val, 'V')}"
+                        else:
+                            text = (
+                                f"V_DC = {prefix}0,636·(V_m {MINUS} V_T) = "
+                                f"{prefix}0,636·({eng(v_m, 'V')} {MINUS} {_volts(v_t)}) = {eng(val, 'V')}"
+                            )
+                        return "CENTER_TAP", positive, WaveformBookFormula(
+                            name="Tam dalga (orta uçlu) doğrultucu",
+                            text=text,
+                            value=_sig_round(val, 6),
+                        ), (d_a, d_b), False
 
     models = {d.params["model"] for d in setup.diodes}
     if len(models) != 1:
-        return None, True, None
+        return None, True, None, None, False
     model = next(iter(models))
     if model not in _CLAMPER_DIODE_MODELS:
-        return None, True, None
+        return None, True, None, None, False
     # Aynı modelde farklı VF verilmiş olabilir (ör. kırmızı/mavi LED veya iki özel diyot)
     vts = {round(float(d.params["v_t"]), 9) for d in setup.diodes}
     if len(vts) != 1:
-        return None, True, None
+        return None, True, None, None, False
 
     v_t = float(setup.diodes[0].params["v_t"])
-    v_m = setup.amplitude
-    src = setup.source
     s_nodes = {src.node_positive, src.node_negative}
-    r_nodes = {load.node_positive, load.node_negative}
 
     # 1. Yarım dalga doğrultucu: 1 diyot, kaynak ve yük GND'ye bağlı, diyot arada seri
     if len(setup.diodes) == 1 and "0" in s_nodes and "0" in r_nodes:
@@ -688,7 +794,7 @@ def _recognize_rectifier(
         d = setup.diodes[0]
         if a != "0" and b != "0" and a != b and {d.node_positive, d.node_negative} == {a, b}:
             if v_m <= v_t + V_TOL:
-                return "HALF_WAVE", True, None
+                return "HALF_WAVE", True, None, None, False
             positive = v_out_max >= abs(v_out_min)
             sign = 1.0 if positive else -1.0
             val = sign * 0.318 * (v_m - v_t)
@@ -702,10 +808,10 @@ def _recognize_rectifier(
                 )
             return "HALF_WAVE", positive, WaveformBookFormula(
                 name="Yarım dalga doğrultucu", text=text, value=_sig_round(val, 6),
-            )
+            ), None, False
 
     # 2. Tam dalga (köprü) doğrultucu: 4 özdeş diyot, 4 ayrı düğüm {a, b, p, n}
-    if len(setup.diodes) == 4:
+    if not setup.is_center_tap and len(setup.diodes) == 4:
         a, b = src.node_positive, src.node_negative
         p, n = load.node_positive, load.node_negative
         if len({a, b, p, n}) == 4:
@@ -715,7 +821,7 @@ def _recognize_rectifier(
             edge_set = set(edges)
             if len(edge_set) == 4 and (edge_set == pos_bridge or edge_set == neg_bridge):
                 if v_m <= 2.0 * v_t + V_TOL:
-                    return "BRIDGE", edge_set == pos_bridge, None
+                    return "BRIDGE", edge_set == pos_bridge, None, None, False
                 positive = v_out_max >= abs(v_out_min)
                 sign = 1.0 if positive else -1.0
                 val = sign * 0.636 * (v_m - 2.0 * v_t)
@@ -729,9 +835,9 @@ def _recognize_rectifier(
                     )
                 return "BRIDGE", positive, WaveformBookFormula(
                     name="Tam dalga (köprü) doğrultucu", text=text, value=_sig_round(val, 6),
-                )
+                ), None, False
 
-    return None, True, None
+    return None, True, None, None, False
 
 
 # ═══════════════════════════════════════════════════════
@@ -784,6 +890,12 @@ def _path_threshold(
     setup: WaveformSetup, pattern: Optional[str], pos_peak: SamplePoint, neg_peak: SamplePoint,
 ) -> Tuple[Optional[float], Optional[str]]:
     """Belirgin tek iletim yolu varsa toplam eşik gerilimini ve ifadesini döndürür."""
+    if pattern == "CENTER_TAP":
+        vts = {round(float(d.params["v_t"]), 9) for d in setup.diodes}
+        if len(vts) == 1:
+            v_t = float(setup.diodes[0].params["v_t"])
+            return v_t, f"V_T = {_volts(v_t)} (her alternansta yalnızca 1 diyot iletimde)"
+        return None, None
     if pattern == "HALF_WAVE":
         d = setup.diodes[0]
         v_t = float(d.params["v_t"])
@@ -1277,7 +1389,9 @@ def solve_waveform(
     v_out_min = min(v_outs)
 
     diode_traces = _build_diode_intervals(setup.diodes, ts, state_rows, t_total)
-    pattern, pattern_pos, book_formula = _recognize_rectifier(setup, v_out_max, v_out_min)
+    pattern, pattern_pos, book_formula, ct_diodes, ct_diff_th = _recognize_rectifier(
+        setup, v_out_max, v_out_min,
+    )
     cond_angle, cond_time, cond_v_th, cond_neg = _find_conduction_start(setup, sampler)
     path_th_v, path_th_expr = _path_threshold(setup, pattern, pos_peak, neg_peak)
 
@@ -1301,18 +1415,41 @@ def solve_waveform(
     )
 
     # Pozitif tepe anındaki DC-eşdeğer çözüm → results.node_voltages, element_currents, diodes
-    dc_peak_circuit = copy.copy(parsed)
-    dc_peak_circuit.elements = [
-        ParsedElement(
+    peak_sources = {
+        setup.source.id: ParsedElement(
             id=setup.source.id, element_type=ElementType.DC_SOURCE,
             node_positive=setup.source.node_positive, node_negative=setup.source.node_negative,
-            value=pos_peak.v_in,
-        ) if e.id == setup.source.id else e
-        for e in parsed.elements
+            value=pos_peak.v_in, params=dict(setup.source.params),
+        )
+    }
+    if setup.center_tap_lower is not None:
+        lo = setup.center_tap_lower
+        peak_sources[lo.id] = ParsedElement(
+            id=lo.id, element_type=ElementType.DC_SOURCE,
+            node_positive=lo.node_positive, node_negative=lo.node_negative,
+            value=pos_peak.v_in, params=dict(lo.params),
+        )
+    dc_peak_circuit = copy.copy(parsed)
+    dc_peak_circuit.elements = [
+        peak_sources.get(e.id, e) for e in parsed.elements
     ]
+    hidden_ct = {e.id for e in parsed.elements if is_center_tap_lower(e)}
+    if hidden_ct and dc_peak_circuit.probes:
+        dc_peak_circuit.probes = [
+            p for p in dc_peak_circuit.probes
+            if not (p.probe_type.upper() == "I" and p.target in hidden_ct)
+        ]
+    filtered_probes = (
+        [
+            p for p in target_probes
+            if not (str(getattr(p, "type", getattr(p, "probe_type", ""))).upper() == "I" and p.target in hidden_ct)
+        ]
+        if (target_probes and hidden_ct)
+        else target_probes
+    )
     results, steps, errors = solve_with_diodes(
         dc_peak_circuit, AnalysisMode.DC, None, AnalysisType.NODAL,
-        None, target_probes, warnings,
+        None, filtered_probes, warnings,
     )
     if any(m.startswith(UNSOLVABLE_PREFIX) for m in errors) or not results.node_voltages:
         # Örn. köprü devresinde V_m < 2·V_T iken tüm diyotlar OFF ve kaynak yüzer
@@ -1332,8 +1469,12 @@ def solve_waveform(
         conduction_in_neg_half=cond_neg,
         path_threshold_v=path_th_v,
         path_threshold_expr=path_th_expr,
+        center_tap_diodes=ct_diodes,
+        center_tap_diff_thresholds=ct_diff_th,
     )
     results.waveform = summary
     results.explanation = build_waveform_sections(analysis)
     results.practice = []
+    from solver.circuit_solver import _scrub_center_tap_output
+    _scrub_center_tap_output(parsed, results, steps, errors, warnings)
     return results, steps, errors

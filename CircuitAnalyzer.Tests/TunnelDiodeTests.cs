@@ -591,8 +591,8 @@ public class TunnelDiodeTests
     [Fact]
     public void ExampleCircuits_AppendsTwoTunnelExamplesAtEnd_AndBothLoadCleanly()
     {
-        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.DcTunnelDiodeThreePoints, ExampleCircuits.All[^2]);
-        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.DcTunnelDiodeSinglePoint, ExampleCircuits.All[^1]);
+        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.DcTunnelDiodeThreePoints, ExampleCircuits.All[16]);
+        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.DcTunnelDiodeSinglePoint, ExampleCircuits.All[17]);
 
         var three = ExampleCircuits.DcTunnelDiodeThreePoints();
         Assert.Equal("Tünel diyot: üç çalışma noktası (yük doğrusu)", three.Name);

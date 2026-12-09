@@ -1,22 +1,40 @@
 """
-CircuitAnalyzer API — Dalga Şekli (WAVEFORM) Türkçe anlatımı (Faz 4c-1)
+CircuitAnalyzer API — Dalga Şekli (WAVEFORM) Türkçe anlatımı (Faz 4c-1 / 4c-2 / 4c-3)
 
 Kitap sırası (Selek, Elektronik-1):
-    1. Devreyi Tanıyalım        (kaynak biçimi, V_m/f/T, diyotlar ve V_T, çıkış V_O, tepe notu)
-    2. Eşik Gerilimi            (iletim yolundaki toplam eşik ya da diyot başına V_T)
-    3. Pozitif Alternans        (durumlar, eşdeğer devre, tepede KVL / V_O)
-    4. Negatif Alternans        (durumlar, eşdeğer devre, tepede KVL / V_O)
-    5. İletim Aralığı           (SINE/TRIANGLE: θ ve t)  /  Kare Dalga Seviyeleri (SQUARE)
-    6. Çıkış Değerleri          (V_O,max ve V_O,min)
-    7. Ortalama (DC) Değer      (sayısal V_DC + varsa kitap formülü ve fark açıklaması)
-    8. Çıkış Dalga Şekli        (çıkışın biçimini özetleyen cümle)
+    1. Devreyi Tanıyalım            (kaynak biçimi, V_m/f/T, diyotlar ve V_T, çıkış V_O, tepe notu)
+    2. Giriş Sinyalinin Büyüklükleri (V_m, V_PP, V_etkin, V_ort, f, T, ω, λ — dalga biçimine göre)
+    3. Eşik Gerilimi                (iletim yolundaki toplam eşik ya da diyot başına V_T)
+    4. Pozitif Alternans            (durumlar, eşdeğer devre, tepede KVL / V_O)
+    5. Negatif Alternans            (durumlar, eşdeğer devre, tepede KVL / V_O)
+    6. İletim Aralığı               (SINE/TRIANGLE: θ ve t)  /  Kare Dalga Seviyeleri (SQUARE)
+    7. Çıkış Değerleri              (V_O,max ve V_O,min)
+    8. Ortalama (DC) Değer          (sayısal V_DC + varsa kitap formülü ve fark açıklaması)
+    9. Çıkış Dalga Şekli            (çıkışın biçimini özetleyen cümle)
 """
 
-from typing import List
+import math
+from typing import List, Optional
 
 from explainer.formatting import MINUS, ek, eng, num, paren
 from models.response import ExplanationBlock, ExplanationSection
 from solver.diode import MODEL_LABELS as _DIODE_MODEL_LABELS, diode_label
+
+_LIGHT_SPEED_M_S = 3.0e8
+_SUPERSCRIPTS = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+
+
+def _wavelength(lam: float) -> str:
+    """Dalga boyu λ (m): büyük/küçük değerlerde 6·10⁶ m biçimi, ara değerlerde eng."""
+    if lam >= 1e4 or (0.0 < lam < 1e-3):
+        exp = math.floor(math.log10(lam))
+        mant = lam / (10.0 ** exp)
+        # Yuvarlama sınırında 10·10^k yerine 1·10^(k+1) yazılsın
+        if mant >= 9.9995:
+            mant = 1.0
+            exp += 1
+        return f"{num(mant)}·10{str(exp).translate(_SUPERSCRIPTS)} m"
+    return eng(lam, "m")
 
 
 class _Sec:
@@ -80,9 +98,82 @@ def fallback_section(reason: str) -> ExplanationSection:
     )
 
 
-def _alternans_section(title: str, intro: str, setup, pt) -> _Sec:
+def _signal_quantities_section(analysis) -> _Sec:
+    """Ders notları simgeleriyle 'Giriş Sinyalinin Büyüklükleri' bölümü (tüm WAVEFORM sonuçları)."""
+    setup = analysis.setup
+    f = setup.frequency
+    t_per = setup.period
+    sign = -1.0 if (setup.clamper is not None and setup.clamper.source_reversed) else 1.0
+
+    s = _Sec("Giriş Sinyalinin Büyüklükleri")
+    if setup.is_center_tap:
+        s.add("text", "Aşağıdaki büyüklükler orta uçlu sekonderin her bir yarısı (a–c ve c–b) içindir:")
+
+    if setup.shape == "SINE":
+        v_m = setup.amplitude
+        v_off = sign * setup.offset
+        omega = 2.0 * math.pi * f
+        if abs(v_off) <= 1e-12:
+            # Sıfır ekseni etrafında sinüs: tüm ders notu büyüklükleri geçerlidir
+            in_basis = str(setup.source.params.get("input_basis", "PEAK")).upper()
+            in_val = float(setup.source.params.get("input_value", v_m))
+            if in_basis == "RMS":
+                s.add("math", f"V_m = √2·V_etkin = √2·{_volts(in_val)} = {_volts(v_m)}")
+            else:
+                s.add("math", f"V_m = {_volts(v_m)} (tepe değer)")
+            s.add("math", f"V_PP = 2·V_m = 2·{_volts(v_m)} = {_volts(2.0 * v_m)}")
+            v_rms = v_m / math.sqrt(2.0)
+            s.add("math", f"V_etkin = V_m/√2 = 0,707·V_m = {_volts(v_rms)}")
+            v_ort = 2.0 * v_m / math.pi
+            s.add("math", f"V_ort = 2·V_m/π = {_volts(v_ort)} (yarım periyodun ortalaması)")
+            s.add("math", f"f = {eng(f, 'Hz')}")
+            s.add("math", f"T = 1/f = {eng(t_per, 's')}")
+            s.add("math", f"ω = 2πf = {num(omega)} rad/s")
+            s.add("math", f"λ = c/f = {_wavelength(_LIGHT_SPEED_M_S / f)}  (c = 3·10⁸ m/s)")
+        else:
+            # Ofsetli sinüs: 0,707 ve 2/π formülleri yalnızca sıfır eksenli sinüs içindir
+            v_max = v_off + v_m
+            v_min = v_off - v_m
+            s.add("math", f"V_max = V_off + V_m = {_volts(v_off)} + {_volts(v_m)} = {_volts(v_max)}")
+            s.add("math", f"V_min = V_off {MINUS} V_m = {_volts(v_off)} {MINUS} {_volts(v_m)} = {_volts(v_min)}")
+            s.add("math", f"V_PP = 2·V_m = {_volts(2.0 * v_m)}")
+            s.add("math", f"f = {eng(f, 'Hz')}")
+            s.add("math", f"T = 1/f = {eng(t_per, 's')}")
+            s.add("math", f"ω = 2πf = {num(omega)} rad/s")
+    elif setup.shape == "SQUARE":
+        v1 = sign * setup.v1
+        v2 = sign * setup.v2
+        v_pp = abs(v1 - v2)
+        s.add("math", f"V₁ = {_volts(v1)}, V₂ = {_volts(v2)}")
+        s.add("math", f"V_PP = |V₁ {MINUS} V₂| = {_volts(v_pp)}")
+        s.add("math", f"f = {eng(f, 'Hz')}")
+        s.add("math", f"T = 1/f = {eng(t_per, 's')} (her seviye T/2 = {eng(0.5 * t_per, 's')} sürer)")
+    else:
+        # TRIANGLE
+        v_p = setup.amplitude
+        s.add("math", f"V_p = {_volts(v_p)} (tepe değer)")
+        s.add("math", f"V_PP = 2·V_p = 2·{_volts(v_p)} = {_volts(2.0 * v_p)}")
+        s.add("math", f"f = {eng(f, 'Hz')}")
+        s.add("math", f"T = 1/f = {eng(t_per, 's')}")
+
+    if setup.is_center_tap:
+        s.add(
+            "note",
+            f"Orta uçlu sekonderin uçları arası (a–b) tepe değer 2·V_m = {_volts(2.0 * setup.amplitude)} olur.",
+        )
+    if analysis.pattern in ("BRIDGE", "CENTER_TAP"):
+        s.add(
+            "note",
+            f"Çıkış dalgasının frekansı 2f = {eng(2.0 * f, 'Hz')} (her alternansta bir tepe).",
+        )
+    return s
+
+
+def _alternans_section(title: str, intro: str, setup, pt, extra_text: Optional[str] = None) -> _Sec:
     s = _Sec(title)
     s.add("text", intro)
+    if extra_text:
+        s.add("text", extra_text)
     on_ids = [d.id for d in setup.diodes if pt.states.get(d.id) == "ON"]
     zener_ids = [d.id for d in setup.diodes if pt.states.get(d.id) == "ZENER"]
     off_ids = [d.id for d in setup.diodes if pt.states.get(d.id) == "OFF"]
@@ -200,7 +291,10 @@ def _build_clamper_sections(analysis) -> List[ExplanationSection]:
     )
     sections.append(s1)
 
-    # ── 2. İletim Koşulu ──
+    # ── 2. Giriş Sinyalinin Büyüklükleri ──
+    sections.append(_signal_quantities_section(analysis))
+
+    # ── 3. İletim Koşulu ──
     s2 = _Sec("İletim Koşulu")
     if bias is not None:
         op = "+" if cl.diode_to_gnd else MINUS
@@ -359,6 +453,13 @@ def build_waveform_sections(analysis) -> List[ExplanationSection]:
             f"seviyeler V₁ = {_volts(setup.v1)} ve V₂ = {_volts(setup.v2)}, "
             f"f = {eng(setup.frequency, 'Hz')}, periyot T = 1/f = {eng(setup.period, 's')}."
         )
+    elif setup.is_center_tap:
+        off_txt = f", ofset {_volts(setup.offset)}" if abs(setup.offset) > 1e-12 else ""
+        src_desc = (
+            f"Giriş kaynağı: {setup.source.id} orta uçlu trafonun sekonderi "
+            f"(her yarı tepe değeri V_m = {_volts(setup.amplitude)}{off_txt}, "
+            f"f = {eng(setup.frequency, 'Hz')}, periyot T = 1/f = {eng(setup.period, 's')})."
+        )
     else:
         off_txt = f", ofset {_volts(setup.offset)}" if abs(setup.offset) > 1e-12 else ""
         src_desc = (
@@ -375,7 +476,10 @@ def build_waveform_sections(analysis) -> List[ExplanationSection]:
     s1.add("note", "Düğüm gerilimleri pozitif tepe anındaki değerlerdir; eleman akımları da aynı an için verilmiştir.")
     sections.append(s1)
 
-    # ── 2. Eşik Gerilimi ──
+    # ── 2. Giriş Sinyalinin Büyüklükleri ──
+    sections.append(_signal_quantities_section(analysis))
+
+    # ── 3. Eşik Gerilimi ──
     s2 = _Sec("Eşik Gerilimi")
     if analysis.path_threshold_expr:
         s2.add("text", "İletim yolundaki toplam eşik gerilimi:")
@@ -386,21 +490,55 @@ def build_waveform_sections(analysis) -> List[ExplanationSection]:
             s2.add("math", _diode_spec(d))
     sections.append(s2)
 
-    # ── 3. Pozitif Alternans ──
-    pos_intro = (
-        f"Pozitif alternansın tepe anında (v_in = {_volts(analysis.pos_peak.v_in)}):"
-        if setup.shape != "SQUARE"
-        else f"Üst seviyede (v_in = {_volts(analysis.pos_peak.v_in)}):"
-    )
-    sections.append(_alternans_section("Pozitif Alternans", pos_intro, setup, analysis.pos_peak))
+    # ── 4. Pozitif Alternans ──
+    pos_extra: Optional[str] = None
+    neg_extra: Optional[str] = None
+    if analysis.pattern == "CENTER_TAP" and analysis.center_tap_diodes is not None:
+        d_a, d_b = analysis.center_tap_diodes
+        load_id = setup.output_elem.id
+        pos_intro = (
+            f"Pozitif alternansın tepe anında (her yarı v_in = {_volts(analysis.pos_peak.v_in)}; "
+            f"a ucu +, b ucu {MINUS}):"
+        )
+        neg_intro = (
+            f"Negatif alternansın tepe anında (her yarı v_in = {_volts(analysis.neg_peak.v_in)}; "
+            f"b ucu +, a ucu {MINUS}):"
+        )
+        if analysis.pos_peak.states.get(d_a.id) == "ON":
+            pos_extra = (
+                f"a ucu pozitif olduğundan {d_a.id} iletimde, {d_b.id} yalıtımdadır; "
+                f"akım {load_id} yükünden tek yönde geçer."
+            )
+        elif analysis.pos_peak.states.get(d_b.id) == "ON":
+            pos_extra = (
+                f"b ucu negatif olduğundan {d_b.id} iletimde, {d_a.id} yalıtımdadır; "
+                f"akım {load_id} yükünden tek yönde geçer."
+            )
+        if analysis.neg_peak.states.get(d_b.id) == "ON":
+            neg_extra = (
+                f"b ucu pozitif olduğundan {d_b.id} iletimde, {d_a.id} yalıtımdadır; "
+                f"akım {load_id} yükünden yine aynı yönde geçer."
+            )
+        elif analysis.neg_peak.states.get(d_a.id) == "ON":
+            neg_extra = (
+                f"a ucu negatif olduğundan {d_a.id} iletimde, {d_b.id} yalıtımdadır; "
+                f"akım {load_id} yükünden yine aynı yönde geçer."
+            )
+    else:
+        pos_intro = (
+            f"Pozitif alternansın tepe anında (v_in = {_volts(analysis.pos_peak.v_in)}):"
+            if setup.shape != "SQUARE"
+            else f"Üst seviyede (v_in = {_volts(analysis.pos_peak.v_in)}):"
+        )
+        neg_intro = (
+            f"Negatif alternansın tepe anında (v_in = {_volts(analysis.neg_peak.v_in)}):"
+            if setup.shape != "SQUARE"
+            else f"Alt seviyede (v_in = {_volts(analysis.neg_peak.v_in)}):"
+        )
+    sections.append(_alternans_section("Pozitif Alternans", pos_intro, setup, analysis.pos_peak, pos_extra))
 
-    # ── 4. Negatif Alternans ──
-    neg_intro = (
-        f"Negatif alternansın tepe anında (v_in = {_volts(analysis.neg_peak.v_in)}):"
-        if setup.shape != "SQUARE"
-        else f"Alt seviyede (v_in = {_volts(analysis.neg_peak.v_in)}):"
-    )
-    sections.append(_alternans_section("Negatif Alternans", neg_intro, setup, analysis.neg_peak))
+    # ── 5. Negatif Alternans ──
+    sections.append(_alternans_section("Negatif Alternans", neg_intro, setup, analysis.neg_peak, neg_extra))
 
     # ── 5. İletim Aralığı (SINE/TRIANGLE) veya Kare Dalga Seviyeleri (SQUARE) ──
     if setup.shape == "SQUARE" and sm.levels:
@@ -444,21 +582,35 @@ def build_waveform_sections(analysis) -> List[ExplanationSection]:
     s6.add("result", f"Çıkış gerilimi {sm.output_label}: en büyük {_volts(sm.v_out_max)}, en küçük {_volts(sm.v_out_min)}.")
     sections.append(s6)
 
-    # ── 7. Ortalama (DC) Değer ──
+    # ── 8. Ortalama (DC) Değer ──
     s7 = _Sec("Ortalama (DC) Değer")
     s7.add("text", "Bir periyot üzerinden sayısal ortalama (DC) çıkış gerilimi:")
     s7.add("math", f"V_DC (sayısal) = {_volts(sm.v_dc_numeric)}")
     if sm.book_formula is not None:
         s7.add("text", f"Kitap formülü ({sm.book_formula.name.lower()}):")
         s7.add("math", sm.book_formula.text)
+        if analysis.pattern == "CENTER_TAP":
+            s7.add(
+                "note",
+                "Kitap tam dalga doğrultucularda 2·V_T düşer; orta uçlu devrede her alternansta "
+                "yalnızca bir diyot iletimde olduğundan doğrusu V_T'dir.",
+            )
         s7.add("note", (
             "Kitap formülü tüm yarım periyot boyunca iletim varsayar; sayısal ortalama değer, "
             "iletim θ açısında başladığı için biraz daha düşüktür."
         ))
+    elif analysis.pattern == "CENTER_TAP" and analysis.center_tap_diff_thresholds and analysis.center_tap_diodes:
+        d_a, d_b = analysis.center_tap_diodes
+        s7.add(
+            "note",
+            f"İki diyotun eşik gerilimleri farklı olduğundan ({d_a.id}: {_volts(d_a.params['v_t'])}, "
+            f"{d_b.id}: {_volts(d_b.params['v_t'])}) tek V_T'li kitap formülü uygulanmaz; "
+            "yalnızca sayısal V_DC verilir.",
+        )
     s7.add("result", f"V_DC = {_volts(sm.v_dc_numeric)}")
     sections.append(s7)
 
-    # ── 8. Çıkış Dalga Şekli ──
+    # ── 9. Çıkış Dalga Şekli ──
     s8 = _Sec("Çıkış Dalga Şekli")
     if analysis.pattern == "HALF_WAVE":
         pol = "pozitif" if analysis.pattern_positive else "negatif"
@@ -466,7 +618,7 @@ def build_waveform_sections(analysis) -> List[ExplanationSection]:
             f"Çıkış, giriş sinüsünün yalnızca {pol} alternanslarını geçiren ve diğer yarı periyotta "
             f"sıfırda kalan yarım dalga doğrultulmuş bir işarettir (tepe {_volts(sm.v_out_max if analysis.pattern_positive else sm.v_out_min)})."
         ))
-    elif analysis.pattern == "BRIDGE":
+    elif analysis.pattern in ("BRIDGE", "CENTER_TAP"):
         pol = "pozitif" if analysis.pattern_positive else "negatif"
         s8.add("text", (
             f"Çıkış, giriş sinüsünün her iki alternansını da {pol} yöne çeviren tam dalga doğrultulmuş "

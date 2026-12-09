@@ -268,7 +268,7 @@ namespace CircuitAnalyzer.WPF.Services
         /// (<see cref="AnalysisPanel"/>.ShowFullResults): geçici durum grafiği, güç üçgeni (güç ve üç faz),
         /// rezonans eğrisi. Veri yoksa şekil de açıklama da yoktur.
         /// </summary>
-        public static List<PrintFigure> Figures(AnalysisResponseDto? response)
+        public static List<PrintFigure> Figures(AnalysisResponseDto? response, bool hasCenterTapInput = false)
         {
             var list = new List<PrintFigure>();
             if (response == null)
@@ -288,7 +288,7 @@ namespace CircuitAnalyzer.WPF.Services
                 list.Add(new PrintFigure(PrintFigureKind.ZenerRangePlot, ZenerRangeCaption(zr)));
 
             if (response.WaveformResult is { T.Count: > 0, VOut.Count: > 0 } wf)
-                list.Add(new PrintFigure(PrintFigureKind.WaveformPlot, WaveformCaption(wf)));
+                list.Add(new PrintFigure(PrintFigureKind.WaveformPlot, WaveformCaption(wf, hasCenterTapInput)));
 
             if (response.LoadLineResult is { Curve.Count: > 0 } ll)
                 list.Add(new PrintFigure(PrintFigureKind.LoadLinePlot, LoadLineCaption(ll)));
@@ -346,10 +346,13 @@ namespace CircuitAnalyzer.WPF.Services
                 "kesikli dikey çizgiler sınırları, noktalar sağlama değerlerini gösterir.");
         }
 
-        public static string WaveformCaption(WaveformResultDto data)
+        public static string WaveformCaption(WaveformResultDto data, bool isCenterTap = false)
         {
+            string inputLabel = isCenterTap
+                ? AnalysisPanel.CenterTapWaveformInputLabel
+                : "giriş v_i";
             return UnicodeMinus(
-                $"Dalga şekli grafiği: kesikli çizgi giriş v_i, düz çizgi çıkış v_O. " +
+                $"Dalga şekli grafiği: kesikli çizgi {inputLabel}, düz çizgi çıkış v_O. " +
                 $"{AnalysisPanel.FormatWaveformExtrema(data)} · {AnalysisPanel.FormatWaveformDcNumeric(data)}.");
         }
 

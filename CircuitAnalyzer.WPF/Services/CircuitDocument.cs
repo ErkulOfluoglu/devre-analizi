@@ -256,6 +256,12 @@ namespace CircuitAnalyzer.WPF.Services
                     d.K = t.K;
                     d.CouplingInput = t.CouplingInput == CouplingInput.M ? "M" : "K";
                     break;
+                case CenterTapTransformer ct:
+                    d.Type = "CENTERTAP";
+                    d.Value = ct.Value;
+                    d.Frequency = ct.Frequency;
+                    d.ValueKind = ct.ValueKind == AcValueKind.Rms ? "rms" : "peak";
+                    break;
                 case ThreePhaseSource tps:
                     d.Type = "3PS";
                     d.Connection = tps.Connection == ThreePhaseConnection.Star ? "Y" : "D";
@@ -512,6 +518,18 @@ namespace CircuitAnalyzer.WPF.Services
                             L2 = d.L2 is { } l2 && l2 > 0 ? l2 : 0.1,
                             K = d.K is { } k && k > 0 && k <= 1.0 ? k : 1.0,
                             CouplingInput = couplingInput,
+                        };
+                    }
+                case "CENTERTAP":
+                    {
+                        var vk = string.Equals(d.ValueKind, "peak", StringComparison.OrdinalIgnoreCase)
+                            ? AcValueKind.Peak
+                            : AcValueKind.Rms;
+                        return new CenterTapTransformer
+                        {
+                            Value = d.Value is { } v && double.IsFinite(v) && v > 0 ? v : 12.0,
+                            Frequency = d.Frequency is { } f && double.IsFinite(f) && f > 0 ? f : 50.0,
+                            ValueKind = vk,
                         };
                     }
                 case "3PS":

@@ -151,6 +151,7 @@ namespace CircuitAnalyzer.WPF.Models
         public static bool CanBeControl(CircuitElement element)
             => element is not GroundElement and not TestProbe and not JunctionElement
                and not SwitchElement and not SpdtSwitch and not TransformerElement
+               and not CenterTapTransformer
                and not ThreePhaseSource and not ThreePhaseLoad and not Wattmeter
                and not Diode
                && element.Pins.Count == 2;

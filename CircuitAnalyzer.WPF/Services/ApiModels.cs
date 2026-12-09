@@ -941,10 +941,11 @@ namespace CircuitAnalyzer.WPF.Services
             string direction = current.Direction ?? "";
             string[] ends = direction.Split('→');
             bool canReverse = ends.Length == 2;
-            // Only voltage sources ("V", "VAC") need inversion in AC because solver reports branch current
-            // in passive convention (into positive terminal). Current sources ("I", "IAC") are reported
-            // by the solver as +value in their delivered n+→n- direction, so keep isSource voltage-only.
-            bool isSource = elementId.StartsWith("V", StringComparison.OrdinalIgnoreCase);
+            // Gerilim kaynakları ("V", "VAC") ve orta uçlu trafo ("T") AC'de pasif işaret kuralıyla
+            // döndüğünden verilen akımı göstermek için yön ve fazör ters çevrilir; akım kaynakları
+            // ("I", "IAC") zaten verilen yönde +değerle gelir.
+            bool isSource = elementId.StartsWith("V", StringComparison.OrdinalIgnoreCase)
+                         || elementId.StartsWith("T", StringComparison.OrdinalIgnoreCase);
 
             bool reverse = canReverse && (value.IsComplex ? isSource : value.Real < 0);
             if (reverse)

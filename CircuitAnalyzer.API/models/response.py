@@ -869,7 +869,11 @@ class WaveformDiodeTrace(BaseModel):
 
 class WaveformBookFormula(BaseModel):
     """Ders kitabı doğrultucu V_DC formülü (yalnızca tanınan sinüs doğrultucu topolojilerinde)."""
-    name: Literal["Yarım dalga doğrultucu", "Tam dalga (köprü) doğrultucu"] = Field(
+    name: Literal[
+        "Yarım dalga doğrultucu",
+        "Tam dalga (köprü) doğrultucu",
+        "Tam dalga (orta uçlu) doğrultucu",
+    ] = Field(
         ..., description="Tanınan doğrultucu türü")
     text: str = Field(..., description="Türkçe kitap formülü ve sayısal sonucu")
     value: float = Field(..., description="Kitap formülünden hesaplanan V_DC değeri (V)")

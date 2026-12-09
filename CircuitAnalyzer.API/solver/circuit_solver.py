@@ -36,6 +36,7 @@ from parser.netlist_parser import (
     has_diodes, has_tunnel_diodes, has_waveform_sources, DEPENDENT_SOURCES, SWITCH_NOTE,
     circuit_at_time, has_switches, apply_value_basis, element_nodes,
     has_transformers, transformer_floating_ties,
+    center_tap_scrub_map, is_center_tap_lower,
 )
 from explainer.step_generator import generate_solution_steps
 from explainer.topology import generate_topology_step
@@ -376,6 +377,7 @@ def _solve_core(
     reason = _unsolvable_reason(cct, parsed, is_dc, frequency)
     if reason:
         errors.append(UNSOLVABLE_PREFIX + reason)
+        _scrub_center_tap_output(parsed, results, steps, errors, warnings)
         return results, steps, errors
 
     # ── Adım 2.4: Seri/Paralel tanıma (topoloji) ──
@@ -463,7 +465,7 @@ def _solve_core(
     )
 
     # ── Adım 5: Prob sonuçları ──
-    probes = target_probes or []
+    probes = list(target_probes or [])
     # Netlist'teki probları da ekle
     if parsed.probes:
         existing_ids = {p.id for p in probes}
@@ -472,6 +474,10 @@ def _solve_core(
                 probes.append(
                     ProbeTarget(id=pp.id, type=pp.probe_type, target=pp.target)
                 )
+    # Orta uçlu trafonun gizli alt yarı kimliği problara giremez
+    hidden_ct = {e.id for e in parsed.elements if is_center_tap_lower(e)}
+    if hidden_ct and probes:
+        probes = [p for p in probes if not (p.type == "I" and p.target in hidden_ct)]
 
     if probes:
         probe_results = _resolve_probes(
@@ -720,7 +726,90 @@ def _solve_core(
             }
         ))
 
+    _scrub_center_tap_output(parsed, results, steps, errors, warnings)
     return results, steps, errors
+
+
+def _ct_replace(text: str, names: dict) -> str:
+    for hidden, shown in sorted(names.items(), key=lambda kv: -len(kv[0])):
+        text = text.replace(hidden, shown)
+    return text
+
+
+def _ct_replace_any(val, names: dict):
+    if isinstance(val, str):
+        return _ct_replace(val, names)
+    if isinstance(val, dict):
+        return {(_ct_replace(k, names) if isinstance(k, str) else k): _ct_replace_any(v, names)
+                for k, v in val.items()}
+    if isinstance(val, list):
+        return [_ct_replace_any(v, names) for v in val]
+    return val
+
+
+def _scrub_center_tap_output(
+    parsed: ParsedCircuit,
+    results: AnalysisResults,
+    steps: List[SolutionStep],
+    errors: List[str],
+    warnings: Optional[List[str]] = None,
+) -> None:
+    """Orta uçlu trafo alt yarı gizli kimliklerini ve lcapy adlarını öğrenci çıktısından temizler."""
+    names = center_tap_scrub_map(parsed)
+    if not names:
+        return
+    hidden_lower = {e.id for e in parsed.elements if is_center_tap_lower(e)}
+    for st in steps:
+        st.description = _ct_replace(st.description, names)
+        st.equations = [_ct_replace(x, names) for x in st.equations]
+        if st.latex_formula:
+            st.latex_formula = _ct_replace(st.latex_formula, names)
+        if st.result_snapshot:
+            st.result_snapshot = _ct_replace_any(st.result_snapshot, names)
+    errors[:] = [_ct_replace(m, names) for m in errors]
+    if warnings is not None:
+        warnings[:] = [_ct_replace(m, names) for m in warnings]
+    for sec in results.explanation:
+        sec.title = _ct_replace(sec.title, names)
+        for blk in sec.blocks:
+            blk.text = _ct_replace(blk.text, names)
+    if results.element_currents:
+        results.element_currents = {
+            _ct_replace(k, names): v for k, v in results.element_currents.items()
+        }
+    if results.power is not None and results.power.elements:
+        new_pe = {}
+        for k, ep in results.power.elements.items():
+            nk = _ct_replace(k, names)
+            ep.element_id = _ct_replace(ep.element_id, names)
+            new_pe[nk] = ep
+        results.power.elements = new_pe
+    for c in results.superposition:
+        c.source_id = _ct_replace(c.source_id, names)
+        c.zeroed_sources = [_ct_replace(x, names) for x in c.zeroed_sources]
+        c.element_currents = {_ct_replace(k, names): v for k, v in c.element_currents.items()}
+        if c.error:
+            c.error = _ct_replace(c.error, names)
+    for m in results.meshes:
+        m.elements = [_ct_replace(x, names) for x in m.elements]
+    for r in results.reductions:
+        r.elements = [_ct_replace(x, names) for x in r.elements]
+        r.original_elements = [_ct_replace(x, names) for x in r.original_elements]
+        r.formula = _ct_replace(r.formula, names)
+        r.latex = _ct_replace(r.latex, names)
+    if results.practice:
+        kept = []
+        for q in results.practice:
+            if any(h in q.id for h in hidden_lower):
+                continue
+            q.label = _ct_replace(q.label, names)
+            q.description = _ct_replace(q.description, names)
+            q.hint = _ct_replace(q.hint, names)
+            q.sign_hint = _ct_replace(q.sign_hint, names)
+            for alt in q.alternatives:
+                alt.message = _ct_replace(alt.message, names)
+            kept.append(q)
+        results.practice = kept
 
 
 # ═══════════════════════════════════════════════════════
@@ -756,6 +845,11 @@ def topology_gate(
         reason = _dc_no_steady_state_reason(after)
     if reason is None:
         reason = topology_blocking_reason(parsed, is_dc)
+    ct_names = center_tap_scrub_map(parsed)
+    if ct_names:
+        if reason is not None:
+            reason = _ct_replace(reason, ct_names)
+        warns = [_ct_replace(w, ct_names) for w in warns]
     return reason, warns
 
 

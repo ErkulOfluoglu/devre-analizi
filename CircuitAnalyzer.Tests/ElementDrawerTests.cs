@@ -99,6 +99,14 @@ public class ElementDrawerTests
             Assert.False(win.RailPassive.IsChecked);
             // Yerleştirme başladı: Esc onu iptal eder (liste zaten kapalı)
             Assert.True(win.HandleKeyDown(Key.Escape));
+
+            // Orta uçlu trafo düğmesi de yerleştirmeyi başlatır
+            win.RailPassive.IsChecked = true;
+            Assert.True(win.IsElementDrawerOpen);
+            win.BtnAddCenterTap.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Assert.False(win.IsElementDrawerOpen);
+            Assert.False(win.RailPassive.IsChecked);
+            Assert.True(win.HandleKeyDown(Key.Escape));
         });
     }
 

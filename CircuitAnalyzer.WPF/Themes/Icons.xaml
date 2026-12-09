@@ -33,6 +33,7 @@
     <Geometry x:Key="Icon.Tunnel">M2,12 H8 M8,6 L16,12 L8,18 Z M13,6 H16 V18 H13 M16,12 H22</Geometry>
     <Geometry x:Key="Icon.Varicap">M2,12 H5 M5,6 L11,12 L5,18 Z M11,6 V18 M11,12 H15 M15,6 V18 M18,6 V18 M18,12 H22</Geometry>
     <Geometry x:Key="Icon.Transformer">M2,6 H7 M7,6 A2,2 0 0 0 7,10 A2,2 0 0 0 7,14 A2,2 0 0 0 7,18 M7,18 H2 M11,4 V20 M13,4 V20 M22,6 H17 M17,6 A2,2 0 0 1 17,10 A2,2 0 0 1 17,14 A2,2 0 0 1 17,18 M17,18 H22 M4,8 A0.75,0.75 0 1 0 5.5,8 A0.75,0.75 0 1 0 4,8 Z M18.5,8 A0.75,0.75 0 1 0 20,8 A0.75,0.75 0 1 0 18.5,8 Z</Geometry>
+    <Geometry x:Key="Icon.CenterTap">M4,6 H7 M7,6 A2,2 0 0 0 7,10 A2,2 0 0 0 7,14 A2,2 0 0 0 7,18 M7,18 H4 M11,4 V20 M13,4 V20 M22,6 H17 M17,6 A1.5,1.5 0 0 1 17,9 A1.5,1.5 0 0 1 17,12 A1.5,1.5 0 0 1 17,15 A1.5,1.5 0 0 1 17,18 M17,18 H22 M17,12 H22 M18.5,8 A0.75,0.75 0 1 0 20,8 A0.75,0.75 0 1 0 18.5,8 Z</Geometry>
     <Geometry x:Key="Icon.ThreePhaseSource">M4,12 A8,8 0 1 0 20,12 A8,8 0 1 0 4,12 Z M12,12 L12,6.5 M12,12 L7.2,14.8 M12,12 L16.8,14.8</Geometry>
     <Geometry x:Key="Icon.ThreePhaseLoad">M4,4 H20 V20 H4 Z M8,8 L12,12 L16,8 M12,12 V17</Geometry>
     <Geometry x:Key="Icon.Wattmeter">M4,12 A8,8 0 1 0 20,12 A8,8 0 1 0 4,12 Z M8,8.5 L9.8,15.5 L12,10.5 L14.2,15.5 L16,8.5</Geometry>

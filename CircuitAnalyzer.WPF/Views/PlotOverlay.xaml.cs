@@ -64,13 +64,13 @@ namespace CircuitAnalyzer.WPF.Views
             ShowContent(plotView, "Zener Aralığı Grafiği", animate);
         }
 
-        public void Show(WaveformResultDto data, bool animate = true)
+        public void Show(WaveformResultDto data, bool animate = true, bool isCenterTap = false)
         {
             var plotView = new WaveformPlotView
             {
                 IsEnlarged = true
             };
-            plotView.LoadData(data);
+            plotView.LoadData(data, isCenterTap);
             ShowContent(plotView, "Dalga Şekli Grafiği", animate);
         }
 

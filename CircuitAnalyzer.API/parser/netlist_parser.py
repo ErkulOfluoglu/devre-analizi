@@ -380,6 +380,13 @@ _PATTERNS = {
         r"^(D\w*)\s+(\w+)\s+(\w+)\s+(\w+)(?:\s+(\S.*))?$", re.IGNORECASE
     ),
 
+    # ── Orta uçlu transformatör sekonderi (Faz 4c-3) ──
+    # T1 a c b CENTERTAP SINE(0 Vm f) [RMS]   (a = üst uç, c = orta uç, b = alt uç)
+    "center_tap": re.compile(
+        r"^(T\w*)\s+(\w+)\s+(\w+)\s+(\w+)\s+CENTERTAP\s+SINE\(([^)]*)\)(?:\s+(RMS))?\s*$",
+        re.IGNORECASE,
+    ),
+
     # ── Transformatör ──
     # T1 p+ p- s+ s- IDEAL a   /   T1 p+ p- s+ s- COUPLED L1 L2 k
     "transformer_ideal": re.compile(
@@ -467,9 +474,9 @@ def parse_netlist(netlist_text: str, value_basis: str = "PEAK") -> ParsedCircuit
             _parse_comment_line(line, circuit)
             continue
 
-        # Eleman satırı
+        # Eleman satırı (orta uçlu trafo tek satırdan 2 eşfazlı AC kaynak üretir)
         try:
-            element = _parse_element_line(line, line_num, circuit)
+            parsed_item = _parse_element_line(line, line_num, circuit)
         except ValueError:
             # Bir değer sayı olarak okunamadı (ör: R1 1 2 abc): Python hatası değil, Türkçe satır hatası
             _reject(circuit,
@@ -477,19 +484,40 @@ def parse_netlist(netlist_text: str, value_basis: str = "PEAK") -> ParsedCircuit
                     "için nokta kullanın; çarpan için k, m, u, n, p ya da MEG yazabilirsiniz "
                     "(örnek: 4.7k, 100u, 2m).")
             continue
-        if element and not math.isfinite(element.value):
+        items = (
+            parsed_item if isinstance(parsed_item, list)
+            else ([parsed_item] if parsed_item is not None else [])
+        )
+        if not items:
+            continue
+        if any(not math.isfinite(el.value) for el in items):
             _reject(circuit, f"Satır {line_num}: değer sonlu bir sayı olmalı → '{line}'.")
             continue
-        if element:
-            key = element.id.upper()
+        dup = False
+        for el in items:
+            key = el.id.upper()
             if key in first_line:
                 # İkinci eleman birincinin yerine geçer ya da yok sayılır: sonuç sessizce yanlış çıkar
                 _reject(circuit,
-                        f"Satır {line_num}: “{element.id}” adı {first_line[key]}. satırda da kullanılmış. "
+                        f"Satır {line_num}: “{el.id}” adı {first_line[key]}. satırda da kullanılmış. "
                         "Her elemanın adı farklı olmalı.")
-                continue
-            first_line[key] = line_num
-            circuit.elements.append(element)
+                dup = True
+                break
+        if dup:
+            continue
+        for el in items:
+            first_line[el.id.upper()] = line_num
+            circuit.elements.append(el)
+
+    # Orta uçlu trafo lcapy adlarının gerçek eleman kimlikleriyle çakışmasını önle
+    used_ids = set(first_line.keys())
+    for el in circuit.elements:
+        lname = el.params.get("lcapy_name")
+        if lname:
+            while lname.upper() in used_ids:
+                lname += "_"
+            used_ids.add(lname.upper())
+            el.params["lcapy_name"] = lname
 
     # Bağımlı kaynakların kontrol elemanları (satır sırasından bağımsız denetlenir)
     _validate_dependents(circuit)
@@ -659,6 +687,10 @@ def _parse_element_line(
         return _parse_three_phase_load(line, line_num, circuit)
     if line[0].upper() == "W":
         return _parse_wattmeter(line, line_num, circuit)
+
+    # ── Orta uçlu transformatör sekonderi (RMS eki alabilir; genel RMS reddi ve transformatörden önce) ──
+    if line[0].upper() == "T" and re.search(r"\bCENTERTAP\b", line, re.IGNORECASE):
+        return _parse_center_tap(line, line_num, circuit)
 
     # Başka tür satırda RMS eki varsa Türkçe hata üret
     tokens = line.split()
@@ -1103,6 +1135,94 @@ def has_tunnel_diodes(circuit: ParsedCircuit) -> bool:
 def has_waveform_sources(circuit: ParsedCircuit) -> bool:
     """Devrede yalnızca WAVEFORM yöntemiyle çözülebilen kare/üçgen dalga kaynağı var mı?"""
     return any(e.element_type in WAVEFORM_ONLY_SOURCES for e in circuit.elements)
+
+
+def _parse_center_tap(
+    line: str, line_num: int, circuit: ParsedCircuit
+) -> Optional[List[ParsedElement]]:
+    """
+    Orta uçlu transformatör sekonderi satırını ayrıştırır (Faz 4c-3).
+
+    T1 a c b CENTERTAP SINE(ofset genlik frekans [gecikme sönüm faz]) [RMS]
+      a = üst uç, c = orta uç, b = alt uç; SINE değeri TEK yarının gerilimidir.
+    Eşfazlı iki sıradan AC_SOURCE_SINE elemanına açılır:
+      • üst yarı a → c (id = T1)
+      • alt yarı c → b (gizli id = T1__B; öğrenci metinlerinde "T1 (alt yarı)" olarak gösterilir)
+    Her iki yarıya da V… ile başlayan lcapy_name verilir (lcapy T önekiyle gerilim kaynağı kabul etmez).
+    """
+    expected = (
+        "Beklenen biçim: T1 <üst> <orta> <alt> CENTERTAP "
+        "SINE(<ofset> <genlik> <frekans>) [RMS]."
+    )
+    m = _PATTERNS["center_tap"].match(line)
+    if not m:
+        _reject(
+            circuit,
+            f"Satır {line_num}: Orta uçlu trafo satırı anlaşılamadı → '{line}'. {expected}",
+        )
+        return None
+
+    tid, a, c, b, sine_body, rms_tok = (
+        m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6)
+    )
+    if len({a, c, b}) < 3:
+        _reject(
+            circuit,
+            f"Satır {line_num}: {tid} orta uçlu trafosunun üst (Düğüm {a}), orta (Düğüm {c}) "
+            f"ve alt (Düğüm {b}) uçları birbirinden farklı üç düğüm olmalıdır.",
+        )
+        return None
+
+    fields = _read_fields(
+        sine_body, line_num, circuit, tid, "orta uçlu trafo (CENTERTAP SINE)",
+        ["ofset", "genlik", "frekans", "gecikme", "sönüm", "faz (derece)"], 3,
+    )
+    if fields is None:
+        return None
+    offset, amplitude, frequency, delay, damping, phase = fields
+    if amplitude <= 0:
+        _reject(
+            circuit,
+            f"Satır {line_num}: {tid} orta uçlu trafosunun genliği (her yarı için) "
+            "sıfırdan büyük olmalıdır.",
+        )
+        return None
+    if frequency <= 0:
+        _reject(
+            circuit,
+            f"Satır {line_num}: {tid} orta uçlu trafosunun frekansı sıfırdan büyük olmalıdır.",
+        )
+        return None
+
+    input_basis = "RMS" if rms_tok else "PEAK"
+    base_params = {
+        "offset": offset,
+        "amplitude": amplitude,
+        "frequency": frequency,
+        "phase": phase,
+        "delay": delay,
+        "damping": damping,
+        "input_value": amplitude,
+        "input_basis": input_basis,
+        "center_tap_of": tid,
+    }
+    upper = ParsedElement(
+        id=tid,
+        element_type=ElementType.AC_SOURCE_SINE,
+        node_positive=a,
+        node_negative=c,
+        value=amplitude,
+        params={**base_params, "half": "UPPER", "lcapy_name": f"Vct_{tid}_u"},
+    )
+    lower = ParsedElement(
+        id=f"{tid}__B",
+        element_type=ElementType.AC_SOURCE_SINE,
+        node_positive=c,
+        node_negative=b,
+        value=amplitude,
+        params={**base_params, "half": "LOWER", "lcapy_name": f"Vct_{tid}_l"},
+    )
+    return [upper, lower]
 
 
 def _parse_transformer(
@@ -1963,7 +2083,9 @@ def to_lcapy_netlist(circuit: ParsedCircuit, frequency: float = None) -> str:
             continue
 
         elif elem.element_type == ElementType.AC_SOURCE_SINE:
-            # lcapy AC formatı: ac {Magnitude * exp(j*phase_rad)}
+            # lcapy AC formatı: ac {Magnitude * exp(j*phase_rad)}.
+            # Orta uçlu trafo yarıları lcapy'de gizli V… adıyla yazılır (T öneki kabul edilmez).
+            lname = lcapy_name(elem)
             amp = elem.params.get("amplitude", elem.value)
             phase_deg = elem.params.get("phase", 0)
             phase_rad = math.radians(phase_deg)
@@ -1972,17 +2094,17 @@ def to_lcapy_netlist(circuit: ParsedCircuit, frequency: float = None) -> str:
                 # Üç fazlı kaynak açılımı: fazör dikdörtgensel, açı yuvarlaması olmadan
                 z = complex(elem.params["exact_rect"])
                 lines.append(
-                    f"{elem.id} {elem.node_positive} {elem.node_negative} "
+                    f"{lname} {elem.node_positive} {elem.node_negative} "
                     f"ac {{{abs(z)!r}*exp(j*{cmath.phase(z)!r})}}"
                 )
             elif abs(phase_deg) < 0.001:
                 lines.append(
-                    f"{elem.id} {elem.node_positive} {elem.node_negative} "
+                    f"{lname} {elem.node_positive} {elem.node_negative} "
                     f"ac {{{amp}}}"
                 )
             else:
                 lines.append(
-                    f"{elem.id} {elem.node_positive} {elem.node_negative} "
+                    f"{lname} {elem.node_positive} {elem.node_negative} "
                     f"ac {{{amp}*exp(j*{phase_rad:.6f})}}"
                 )
 
@@ -2054,8 +2176,34 @@ def to_lcapy_netlist(circuit: ParsedCircuit, frequency: float = None) -> str:
 
 
 def lcapy_name(elem: ParsedElement) -> str:
-    """Elemanın lcapy netlistindeki adı: diyot eşdeğer kaynağında gizli V… adı, diğerlerinde kimliği."""
+    """Elemanın lcapy netlistindeki adı: diyot eşdeğer / orta uçlu kaynakta gizli V… adı, diğerlerinde kimliği."""
     return elem.params.get("lcapy_name") or elem.id
+
+
+def is_center_tap_lower(elem: ParsedElement) -> bool:
+    """Orta uçlu trafonun gizli alt yarı kaynağı mı (öğrenci metinlerinde görünmez)?"""
+    return bool(elem.params.get("center_tap_of") and elem.params.get("half") == "LOWER")
+
+
+def center_tap_scrub_map(circuit: ParsedCircuit) -> Dict[str, str]:
+    """
+    Orta uçlu trafo açılımının gizli kimliklerini ve lcapy adlarını öğrenci adlarına eşler:
+      T1__B / Vct_T1_l → "T1 (alt yarı)",  Vct_T1_u → "T1".
+    """
+    names: Dict[str, str] = {}
+    for e in circuit.elements:
+        owner = e.params.get("center_tap_of")
+        if not owner:
+            continue
+        lname = e.params.get("lcapy_name")
+        if e.params.get("half") == "LOWER":
+            shown = f"{owner} (alt yarı)"
+            names[e.id] = shown
+            if lname:
+                names[lname] = shown
+        elif lname:
+            names[lname] = owner
+    return names
 
 
 def lcapy_sense_map(circuit: ParsedCircuit) -> Dict[str, Tuple[str, str]]:
@@ -2127,6 +2275,6 @@ def _dependent_lcapy_line(
                 f"{c_pos} {c_neg} {{{gain}}}")
 
     # H / F: kontrol akımı bir gerilim kaynağından okunur
-    ctrl_name = sense[ctrl.id][0] if ctrl.id in sense else ctrl.id
+    ctrl_name = sense[ctrl.id][0] if ctrl.id in sense else lcapy_name(ctrl)
     return (f"{elem.id} {elem.node_positive} {elem.node_negative} "
             f"{ctrl_name} {{{gain}}}")

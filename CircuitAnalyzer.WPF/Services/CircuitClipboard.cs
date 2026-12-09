@@ -382,6 +382,7 @@ namespace CircuitAnalyzer.WPF.Services
             SwitchElement => "S",
             SpdtSwitch => "S",
             TransformerElement => "T",
+            CenterTapTransformer => "T",
             ThreePhaseSource => "U",
             ThreePhaseLoad => "Y",
             Wattmeter => "W",

@@ -188,6 +188,10 @@ namespace CircuitAnalyzer.WPF
                     BuildTransformerForm(tf);
                     break;
 
+                case CenterTapTransformer ct:
+                    BuildCenterTapForm(ct);
+                    break;
+
                 case ThreePhaseSource tps:
                     BuildThreePhaseSourceForm(tps);
                     break;
@@ -1387,6 +1391,62 @@ namespace CircuitAnalyzer.WPF
             }
         }
 
+        private void BuildCenterTapForm(CenterTapTransformer ct)
+        {
+            Title = $"{ct.Id} — Orta Uçlu Trafo Düzenle";
+
+            AddModeSelector(
+                "Değer türü:",
+                "Etkin",
+                "Tepe",
+                ct.ValueKind == AcValueKind.Rms,
+                isEtkin =>
+                {
+                    SyncValuesBeforeRebuild(ct);
+                    ct.ValueKind = isEtkin ? AcValueKind.Rms : AcValueKind.Peak;
+                    RebuildCenterTapFields(ct);
+                },
+                "ValueKind_" + ct.Id);
+
+            _dynamicPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            PropertiesPanel.Children.Add(_dynamicPanel);
+
+            RebuildCenterTapFields(ct);
+
+            AddHintText("Her yarı (a–c ve c–b) bu gerilimi verir; sekonderin uçları arası iki katıdır.");
+        }
+
+        private void SyncValuesBeforeRebuild(CenterTapTransformer ct)
+        {
+            if (_valueBoxes.Count >= 1 && TryParseFieldValue(_valueBoxes[0].Text, _unitScales[0], out double v))
+                ct.Value = v;
+            if (_valueBoxes.Count >= 2 && TryParseFieldValue(_valueBoxes[1].Text, _unitScales[1], out double f))
+                ct.Frequency = f;
+        }
+
+        private void RebuildCenterTapFields(CenterTapTransformer ct)
+        {
+            if (_dynamicPanel == null) return;
+
+            _dynamicPanel.Children.Clear();
+            _valueBoxes.Clear();
+            _setters.Clear();
+            _unitScales.Clear();
+            _anySignBoxes.Clear();
+
+            string voltLabel = ct.ValueKind == AcValueKind.Rms
+                ? "Her yarının gerilimi — etkin (V)"
+                : "Her yarının gerilimi — tepe (V)";
+            AddFieldTo(_dynamicPanel, voltLabel, ct.Value, v => ct.Value = v);
+            AddFieldTo(_dynamicPanel, "Frekans (Hz)", ct.Frequency, f => ct.Frequency = f);
+
+            if (_valueBoxes.Count > 0)
+            {
+                _valueBoxes[0].Focus();
+                _valueBoxes[0].SelectAll();
+            }
+        }
+
         private void BuildThreePhaseSourceForm(ThreePhaseSource src)
         {
             Title = $"{src.Id} — Üç Fazlı Kaynak";
@@ -1884,6 +1944,21 @@ namespace CircuitAnalyzer.WPF
                     return false;
                 }
                 if (tpsCheck.Frequency <= 0)
+                {
+                    ShowInputError("Frekans sıfırdan büyük olmalıdır.");
+                    return false;
+                }
+            }
+
+            // ── 3b. Orta uçlu trafo ek doğrulaması ──
+            if (_element is CenterTapTransformer ctCheck)
+            {
+                if (ctCheck.Value <= 0)
+                {
+                    ShowInputError("Gerilim sıfırdan büyük olmalıdır.");
+                    return false;
+                }
+                if (ctCheck.Frequency <= 0)
                 {
                     ShowInputError("Frekans sıfırdan büyük olmalıdır.");
                     return false;

@@ -140,10 +140,11 @@ def test_book_clamper_oracles(client, name, netlist, exp_vo1, exp_vo2, exp_vc, e
     assert d["diodes"][0]["state"] == "ON"
     assert d["diodes"][0]["i"] == pytest.approx(0.0, abs=1e-12)
 
-    # Anlatım 6 bölüm ve her "result" bloğu tek " = " içerir
+    # Anlatım 7 bölüm (Faz 4c-3: "Giriş Sinyalinin Büyüklükleri" eklendi) ve her "result" bloğu tek " = " içerir
     secs = d["results"]["explanation"]
     assert [s["title"] for s in secs] == [
         "Devreyi Tanıyalım",
+        "Giriş Sinyalinin Büyüklükleri",
         "İletim Koşulu",
         "İletim Alternansı",
         "Yalıtım Alternansı",
