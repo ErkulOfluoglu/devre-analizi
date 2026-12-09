@@ -96,6 +96,23 @@ class ClamperSetup:
     source_reversed: bool = False            # True: kaynak 0 → a ters bağlı, v_i(t) = −src(t)
 
 
+def pick_frequency(src: ParsedElement, frequency: Optional[float]) -> Tuple[float, Optional[str]]:
+    """
+    Dalga Şekli frekansı ve (gerekirse) ℹ notu. Paneldeki alan "boş bırakılırsa kaynaktan alınır"
+    der: alan doluysa o frekans kullanılır; kaynaktakinden farklıysa öğrenci hangisinin
+    kullanıldığını bilsin diye not döner.
+    """
+    src_f = float(src.params.get("frequency", 0.0) or 0.0)
+    if frequency is None or frequency <= 0.0:
+        return src_f, None
+    f = float(frequency)
+    note = None
+    if src_f > 0.0 and abs(f - src_f) > 1e-9 * max(f, src_f):
+        note = (f"ℹ Frekans alanındaki {eng(f, 'Hz')} kullanıldı; {src.id} kaynağında "
+                f"{eng(src_f, 'Hz')} yazıyor. Kaynağın kendi frekansını kullanmak için alanı boş bırakın.")
+    return f, note
+
+
 @dataclass
 class WaveformSetup:
     """Doğrulanmış Dalga Şekli devre kurulumu."""
@@ -243,9 +260,7 @@ def _detect_clamper(
     source_reversed = src.node_positive == "0"
     a = src.node_negative if source_reversed else src.node_positive
 
-    freq = float(src.params.get("frequency", 0.0) or 0.0)
-    if freq <= 0.0 and frequency is not None and frequency > 0.0:
-        freq = float(frequency)
+    freq, _ = pick_frequency(src, frequency)
     if freq <= 0.0:
         return None, f"{src.id} kaynağının frekansı sıfırdan büyük olmalıdır"
 
@@ -471,13 +486,11 @@ def detect_waveform_circuit(
             "Dalga Şekli yöntemi tek bir AC/kare/üçgen gerilim kaynağıyla uygulanır"
         )
 
-    freq = float(src.params.get("frequency", 0.0) or 0.0)
-    if freq <= 0.0 and frequency is not None and frequency > 0.0:
-        freq = float(frequency)
+    freq, _ = pick_frequency(src, frequency)
     if freq <= 0.0:
         return None, f"{src.id} kaynağının frekansı sıfırdan büyük olmalıdır"
 
-    resistors = [e for e in parsed.elements if e.element_type == ElementType.RESISTOR]
+    resistors =[e for e in parsed.elements if e.element_type == ElementType.RESISTOR]
     dc_sources = [e for e in parsed.elements if e.element_type == ElementType.DC_SOURCE]
 
     wanted = (waveform_output or "").strip()
@@ -1326,8 +1339,12 @@ def solve_waveform(
             return results, steps, errors
         return _unsolvable(f"Dalga Şekli uygulanamadı: {reason.rstrip('.')}.")
 
+    _, freq_note = pick_frequency(setup.source, frequency)
     if setup.clamper is not None:
-        return _solve_clamper(parsed, setup, target_probes)
+        results, steps, errors = _solve_clamper(parsed, setup, target_probes)
+        if freq_note and results.waveform is not None:
+            errors.append(freq_note)
+        return results, steps, errors
 
     T = setup.period
     t_total = NUM_PERIODS * T
@@ -1475,6 +1492,8 @@ def solve_waveform(
     results.waveform = summary
     results.explanation = build_waveform_sections(analysis)
     results.practice = []
+    if freq_note:
+        errors.append(freq_note)
     from solver.circuit_solver import _scrub_center_tap_output
     _scrub_center_tap_output(parsed, results, steps, errors, warnings)
     return results, steps, errors

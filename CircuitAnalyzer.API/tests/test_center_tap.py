@@ -393,3 +393,18 @@ def test_center_tap_assistant_no_hidden_id_leak():
     assert "T1__B" not in sys_msg
     assert "Vct_" not in sys_msg
     assert known_values(parsed, results, 50.0, [sys_msg]) is not None
+
+
+def test_frequency_field_overrides_source_frequency(client):
+    # Panel "boş bırakılırsa kaynaktan alınır" der: alan doluysa o frekans kullanılır ve ℹ notu çıkar
+    net = "T1 1 0 2 CENTERTAP SINE(0 10 50)\nD1 1 3 SI\nD2 2 3 SI\nR1 3 0 1k"
+    d = analyze(client, net, waveform_output="R1", frequency=100)
+    assert d["waveform"]["frequency"] == pytest.approx(100.0)
+    assert max(d["waveform"]["t"]) == pytest.approx(2 / 100, rel=0.01)
+    assert "T = 1/f = 10 ms" in expl_text(d)
+    assert any(e.startswith("ℹ Frekans alanındaki 100 Hz kullanıldı; T1 kaynağında 50 Hz") for e in d["errors"])
+    # Aynı değer ya da boş alan: not yok, kaynağın frekansı
+    for extra in ({}, {"frequency": 50}):
+        d = analyze(client, net, waveform_output="R1", **extra)
+        assert d["waveform"]["frequency"] == pytest.approx(50.0)
+        assert not any("Frekans alanındaki" in e for e in d["errors"])
