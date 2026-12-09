@@ -118,12 +118,12 @@ namespace CircuitAnalyzer.WPF.Services
             return diodes
                 .Select(d =>
                 {
-                    string modelText = AnalysisPanel.FormatDiodeModel(d.Model);
-                    if (string.Equals(d.Model?.Trim(), "ZENER", StringComparison.OrdinalIgnoreCase) && d.Vz.HasValue)
-                        modelText = $"{modelText} {AnalysisPanel.FormatDiodeVoltage(d.Vz.Value)}";
+                    string modelText = string.Equals(d.Model?.Trim(), "ZENER", StringComparison.OrdinalIgnoreCase) && d.Vz.HasValue
+                        ? $"{AnalysisPanel.FormatDiodeModel(d.Model)} {AnalysisPanel.FormatDiodeVoltage(d.Vz.Value)}"
+                        : AnalysisPanel.FormatDiodeModel(d);
                     return (
                         $"{d.Id} ({modelText})",
-                        AnalysisPanel.FormatDiodeState(d.State),
+                        AnalysisPanel.FormatDiodeState(d.Model, d.State),
                         AnalysisPanel.FormatDiodeVoltage(d.VAk),
                         UnicodeMinus(EngFormat.Format(d.I, "A")));
                 })

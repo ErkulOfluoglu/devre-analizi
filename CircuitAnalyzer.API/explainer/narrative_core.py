@@ -222,4 +222,7 @@ class _Ctx:
         t = e.element_type
         if t == ElementType.IMPEDANCE:
             return f"{e.id} = {rect(e.params.get('impedance', complex(e.value)), 'Ω')}"
+        if e.params.get("varicap"):
+            # Varikap çözücüde kondansatördür; öğrenci çizdiği elemanın adını görsün
+            return f"{e.id} = {eng(e.value, _UNITS[t])} (varikap diyot, ters polarmada kondansatör gibi)"
         return f"{e.id} = {eng(e.value, _UNITS[t])}"

@@ -680,6 +680,20 @@ def _solve_core(
     except Exception as e:
         errors.append(f"ℹ Alıştırma soruları oluşturulamadı: {turkish_error(e, 'alıştırma')}")
 
+    # ── Varikap DC polarma kontrolü (diyotlu veya diyotsuz tüm DC çözümlerde) ──
+    if is_dc and raw_nodes:
+        for e in parsed.elements:
+            if e.element_type == ElementType.CAPACITOR and e.params.get("varicap"):
+                if e.node_positive in raw_nodes and e.node_negative in raw_nodes:
+                    v_ak = (complex(raw_nodes[e.node_positive]).real
+                            - complex(raw_nodes[e.node_negative]).real)
+                    if v_ak > 1e-9:
+                        errors.append(
+                            f"⚠ {e.id} varikap doğru polarmada (V_AK = {num(v_ak)} V). "
+                            "Varikap ters polarmada kondansatör gibi çalışır; doğru polarmada "
+                            "normal diyot gibi iletime geçer."
+                        )
+
     # ── Son adım: Doğrulama ──
     if node_voltages:
         steps.append(SolutionStep(

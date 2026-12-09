@@ -203,6 +203,10 @@ namespace CircuitAnalyzer.WPF
                 case Diode diode:
                     BuildDiodeForm(diode);
                     break;
+
+                case Varicap varicap:
+                    BuildVaricapForm(varicap);
+                    break;
             }
 
             // İlk TextBox'a odaklan
@@ -806,6 +810,36 @@ namespace CircuitAnalyzer.WPF
             return null;
         }
 
+        /// <summary>
+        /// İleri eşik gerilimi V_F (zorunlu, 0 &lt; V_F ≤ 10 V) ve isteğe bağlı maks. ileri akım
+        /// I_FM (&gt; 0) girişlerini doğrular. Sorun yoksa null, varsa Türkçe hata mesajı döndürür.
+        /// </summary>
+        internal static string? ValidateForwardFields(string? vfText, string? ifmText, out double vf, out double? ifm)
+        {
+            vf = 0;
+            ifm = null;
+
+            string vfTrimmed = (vfText ?? string.Empty).Trim();
+            if (vfTrimmed.Length == 0)
+                return "Eşik gerilimi V_F boş bırakılamaz.";
+            if (!TryParseFieldValue(vfTrimmed, 1.0, out vf))
+                return "Eşik gerilimi V_F geçerli bir sayı olmalıdır.";
+            if (vf <= 0 || vf > 10.0)
+                return "Eşik gerilimi V_F, 0 ile 10 V arasında olmalıdır (0 < V_F ≤ 10).";
+
+            string ifmTrimmed = (ifmText ?? string.Empty).Trim();
+            if (ifmTrimmed.Length > 0)
+            {
+                if (!TryParseFieldValue(ifmTrimmed, 1.0, out double parsedIfm))
+                    return "Maks. ileri akım I_FM geçerli bir sayı olmalıdır.";
+                if (parsedIfm <= 0)
+                    return "Maks. ileri akım I_FM sıfırdan büyük olmalıdır.";
+                ifm = parsedIfm;
+            }
+
+            return null;
+        }
+
         private void BuildDiodeForm(Diode diode)
         {
             Title = $"{diode.Id} — Diyot Düzenle";
@@ -826,40 +860,43 @@ namespace CircuitAnalyzer.WPF
             combo.Items.Add(new ComboBoxItem { Content = "Silisyum – Si (0,7 V)" });
             combo.Items.Add(new ComboBoxItem { Content = "Germanyum – Ge (0,3 V)" });
             combo.Items.Add(new ComboBoxItem { Content = "Zener" });
+            combo.Items.Add(new ComboBoxItem { Content = "LED" });
+            combo.Items.Add(new ComboBoxItem { Content = "IR LED (kızılötesi)" });
+            combo.Items.Add(new ComboBoxItem { Content = "Schottky" });
+            combo.Items.Add(new ComboBoxItem { Content = "Özel (V_T girilir)" });
+            combo.Items.Add(new ComboBoxItem { Content = "Foto diyot" });
             combo.SelectedIndex = diode.Model switch
             {
-                DiodeModel.Ideal => 0,
-                DiodeModel.Ge => 2,
-                DiodeModel.Zener => 3,
-                _ => 1,
+                DiodeModel.Ideal    => 0,
+                DiodeModel.Ge       => 2,
+                DiodeModel.Zener    => 3,
+                DiodeModel.Led      => 4,
+                DiodeModel.IrLed    => 5,
+                DiodeModel.Schottky => 6,
+                DiodeModel.Custom   => 7,
+                DiodeModel.Photo    => 8,
+                _                   => 1,
             };
 
             PropertiesPanel.Children.Add(lbl);
             PropertiesPanel.Children.Add(combo);
 
-            // Zener parametreleri: yalnız "Zener" seçiliyken görünür ve doğrulanır
-            var zenerPanel = new StackPanel
+            TextBlock MakeCaption(string text) => new()
             {
-                Visibility = diode.Model == DiodeModel.Zener ? Visibility.Visible : Visibility.Collapsed
-            };
-
-            var lblVz = new TextBlock
-            {
-                Text = "Zener gerilimi V_Z (V)",
+                Text = text,
                 Style = TryFindResource("Text.Caption") as Style,
                 Margin = new Thickness(0, 4, 0, 4)
             };
+
+            static string FormatIfmForBox(double? ifm) =>
+                ifm.HasValue ? EngFormat.Format(ifm.Value, "A") : string.Empty;
+
+            // ── Zener parametreleri ──
+            var zenerPanel = new StackPanel();
             var txtVz = new TextBox
             {
                 Text = diode.ZenerVoltage.ToString("G12", TurkishNumber.Culture),
                 Margin = new Thickness(0, 0, 0, 8)
-            };
-
-            var lblIzm = new TextBlock
-            {
-                Text = "Maks. zener akımı I_ZM (isteğe bağlı)",
-                Style = TryFindResource("Text.Caption") as Style,
-                Margin = new Thickness(0, 4, 0, 4)
             };
             var txtIzm = new TextBox
             {
@@ -868,33 +905,182 @@ namespace CircuitAnalyzer.WPF
                     : string.Empty,
                 Margin = new Thickness(0, 0, 0, 8)
             };
-
-            zenerPanel.Children.Add(lblVz);
+            zenerPanel.Children.Add(MakeCaption("Zener gerilimi V_Z (V)"));
             zenerPanel.Children.Add(txtVz);
-            zenerPanel.Children.Add(lblIzm);
+            zenerPanel.Children.Add(MakeCaption("Maks. zener akımı I_ZM (isteğe bağlı)"));
             zenerPanel.Children.Add(txtIzm);
             PropertiesPanel.Children.Add(zenerPanel);
 
-            combo.SelectionChanged += (_, _) =>
+            // ── LED parametreleri ──
+            var ledPanel = new StackPanel();
+            var cmbLedColor = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
+            cmbLedColor.Items.Add(new ComboBoxItem { Content = "Kırmızı" });
+            cmbLedColor.Items.Add(new ComboBoxItem { Content = "Sarı" });
+            cmbLedColor.Items.Add(new ComboBoxItem { Content = "Turuncu" });
+            cmbLedColor.Items.Add(new ComboBoxItem { Content = "Yeşil" });
+            cmbLedColor.Items.Add(new ComboBoxItem { Content = "Mavi" });
+            cmbLedColor.SelectedIndex = diode.LedColor switch
             {
-                zenerPanel.Visibility = combo.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
+                LedColor.Yellow => 1,
+                LedColor.Orange => 2,
+                LedColor.Green  => 3,
+                LedColor.Blue   => 4,
+                _               => 0,
             };
+
+            var initialLedPreset = Diode.LedPreset(diode.LedColor);
+            double initLedVf = diode.Model == DiodeModel.Led ? diode.ForwardVoltage : initialLedPreset.ForwardVoltage;
+            double? initLedIfm = diode.Model == DiodeModel.Led
+                ? (diode.ForwardMaxCurrent ?? initialLedPreset.MaxCurrent)
+                : initialLedPreset.MaxCurrent;
+
+            var txtLedVf = new TextBox
+            {
+                Text = initLedVf.ToString("G12", TurkishNumber.Culture),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var txtLedIfm = new TextBox
+            {
+                Text = FormatIfmForBox(initLedIfm),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            // Renk seçilince ders notları tablosundaki V_F ve I_FM kutulara yazılır; kullanıcı isterse değiştirebilir
+            cmbLedColor.SelectionChanged += (_, _) =>
+            {
+                var chosen = SelectedLedColor(cmbLedColor.SelectedIndex);
+                var preset = Diode.LedPreset(chosen);
+                txtLedVf.Text = preset.ForwardVoltage.ToString("G12", TurkishNumber.Culture);
+                txtLedIfm.Text = EngFormat.Format(preset.MaxCurrent, "A");
+            };
+            ledPanel.Children.Add(MakeCaption("LED Rengi"));
+            ledPanel.Children.Add(cmbLedColor);
+            ledPanel.Children.Add(MakeCaption("İleri gerilim V_F (V)"));
+            ledPanel.Children.Add(txtLedVf);
+            ledPanel.Children.Add(MakeCaption("Maks. ileri akım I_FM"));
+            ledPanel.Children.Add(txtLedIfm);
+            AddHintTextTo(ledPanel, "Değerler ders notlarındaki LED tablosundan; kataloğa göre değiştirebilirsiniz.");
+            PropertiesPanel.Children.Add(ledPanel);
+
+            // ── IR LED parametreleri ──
+            var irPanel = new StackPanel();
+            var txtIrVf = new TextBox
+            {
+                Text = (diode.Model == DiodeModel.IrLed ? diode.ForwardVoltage : 1.2).ToString("G12", TurkishNumber.Culture),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var txtIrIfm = new TextBox
+            {
+                Text = diode.Model == DiodeModel.IrLed ? FormatIfmForBox(diode.ForwardMaxCurrent) : string.Empty,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            irPanel.Children.Add(MakeCaption("İleri gerilim V_F (V)"));
+            irPanel.Children.Add(txtIrVf);
+            irPanel.Children.Add(MakeCaption("Maks. ileri akım I_FM (isteğe bağlı)"));
+            irPanel.Children.Add(txtIrIfm);
+            AddHintTextTo(irPanel, "tipik değer");
+            PropertiesPanel.Children.Add(irPanel);
+
+            // ── Schottky parametreleri ──
+            var schottkyPanel = new StackPanel();
+            var txtSchottkyVf = new TextBox
+            {
+                Text = (diode.Model == DiodeModel.Schottky ? diode.ForwardVoltage : 0.3).ToString("G12", TurkishNumber.Culture),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            schottkyPanel.Children.Add(MakeCaption("İleri gerilim V_F (V)"));
+            schottkyPanel.Children.Add(txtSchottkyVf);
+            AddHintTextTo(schottkyPanel, "tipik değer (kaynaklarda sayı verilmiyor)");
+            PropertiesPanel.Children.Add(schottkyPanel);
+
+            // ── Özel diyot parametreleri ──
+            var customPanel = new StackPanel();
+            var txtCustomVt = new TextBox
+            {
+                Text = (diode.Model == DiodeModel.Custom ? diode.ForwardVoltage : 0.7).ToString("G12", TurkishNumber.Culture),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var txtCustomIfm = new TextBox
+            {
+                Text = diode.Model == DiodeModel.Custom ? FormatIfmForBox(diode.ForwardMaxCurrent) : string.Empty,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            customPanel.Children.Add(MakeCaption("Eşik gerilimi V_T (V)"));
+            customPanel.Children.Add(txtCustomVt);
+            customPanel.Children.Add(MakeCaption("Maks. ileri akım I_FM (isteğe bağlı)"));
+            customPanel.Children.Add(txtCustomIfm);
+            PropertiesPanel.Children.Add(customPanel);
+
+            // ── Foto diyot parametreleri ──
+            var photoPanel = new StackPanel();
+            var chkPhotoLit = new CheckBox
+            {
+                Content = "Işık var (aydınlık)",
+                IsChecked = diode.PhotoLit,
+                Margin = new Thickness(0, 4, 0, 4)
+            };
+            chkPhotoLit.SetResourceReference(Control.ForegroundProperty, "Brush.Text.Primary");
+            photoPanel.Children.Add(chkPhotoLit);
+            AddHintTextTo(photoPanel, "Ders notlarındaki ideal model: karanlıkta ters yönde açık devre, aydınlıkta kısa devre; doğru yönde normal diyot gibi (0,7 V).");
+            PropertiesPanel.Children.Add(photoPanel);
+
+            void UpdatePanels()
+            {
+                int idx = combo.SelectedIndex;
+                zenerPanel.Visibility = idx == 3 ? Visibility.Visible : Visibility.Collapsed;
+                ledPanel.Visibility = idx == 4 ? Visibility.Visible : Visibility.Collapsed;
+                irPanel.Visibility = idx == 5 ? Visibility.Visible : Visibility.Collapsed;
+                schottkyPanel.Visibility = idx == 6 ? Visibility.Visible : Visibility.Collapsed;
+                customPanel.Visibility = idx == 7 ? Visibility.Visible : Visibility.Collapsed;
+                photoPanel.Visibility = idx == 8 ? Visibility.Visible : Visibility.Collapsed;
+            }
+            UpdatePanels();
+            combo.SelectionChanged += (_, _) => UpdatePanels();
 
             double validatedVz = diode.ZenerVoltage;
             double? validatedIzm = diode.ZenerMaxCurrent;
+            double validatedVf = diode.ForwardVoltage;
+            double? validatedIfm = diode.ForwardMaxCurrent;
 
             _customValidations.Add(() =>
             {
-                if (combo.SelectedIndex != 3)
-                    return true;
-                string? err = ValidateZenerFields(txtVz.Text, txtIzm.Text, out validatedVz, out validatedIzm);
-                if (err != null)
+                int idx = combo.SelectedIndex;
+                if (idx == 3)
                 {
-                    ShowInputError(err);
-                    var focusTarget = err.Contains("I_ZM", StringComparison.Ordinal) ? txtIzm : txtVz;
-                    focusTarget.Focus();
-                    focusTarget.SelectAll();
-                    return false;
+                    string? err = ValidateZenerFields(txtVz.Text, txtIzm.Text, out validatedVz, out validatedIzm);
+                    if (err != null)
+                    {
+                        ShowInputError(err);
+                        var focusTarget = err.Contains("I_ZM", StringComparison.Ordinal) ? txtIzm : txtVz;
+                        focusTarget.Focus();
+                        focusTarget.SelectAll();
+                        return false;
+                    }
+                }
+                else if (idx is 4 or 5 or 6 or 7)
+                {
+                    TextBox vfBox = idx switch
+                    {
+                        4 => txtLedVf,
+                        5 => txtIrVf,
+                        6 => txtSchottkyVf,
+                        _ => txtCustomVt,
+                    };
+                    TextBox? ifmBox = idx switch
+                    {
+                        4 => txtLedIfm,
+                        5 => txtIrIfm,
+                        7 => txtCustomIfm,
+                        _ => null,
+                    };
+                    string? err = ValidateForwardFields(vfBox.Text, ifmBox?.Text, out validatedVf, out validatedIfm);
+                    if (err != null)
+                    {
+                        ShowInputError(err);
+                        var focusTarget = ifmBox != null && err.Contains("I_FM", StringComparison.Ordinal) ? ifmBox : vfBox;
+                        focusTarget.Focus();
+                        focusTarget.SelectAll();
+                        return false;
+                    }
                 }
                 return true;
             });
@@ -906,16 +1092,58 @@ namespace CircuitAnalyzer.WPF
                     0 => DiodeModel.Ideal,
                     2 => DiodeModel.Ge,
                     3 => DiodeModel.Zener,
+                    4 => DiodeModel.Led,
+                    5 => DiodeModel.IrLed,
+                    6 => DiodeModel.Schottky,
+                    7 => DiodeModel.Custom,
+                    8 => DiodeModel.Photo,
                     _ => DiodeModel.Si,
                 };
-                if (diode.Model == DiodeModel.Zener)
+                switch (diode.Model)
                 {
-                    diode.ZenerVoltage = validatedVz;
-                    diode.ZenerMaxCurrent = validatedIzm;
+                    case DiodeModel.Zener:
+                        diode.ZenerVoltage = validatedVz;
+                        diode.ZenerMaxCurrent = validatedIzm;
+                        break;
+                    case DiodeModel.Led:
+                        diode.LedColor = SelectedLedColor(cmbLedColor.SelectedIndex);
+                        diode.ForwardVoltage = validatedVf;
+                        diode.ForwardMaxCurrent = validatedIfm ?? Diode.LedPreset(diode.LedColor).MaxCurrent;
+                        break;
+                    case DiodeModel.IrLed:
+                    case DiodeModel.Custom:
+                        diode.ForwardVoltage = validatedVf;
+                        diode.ForwardMaxCurrent = validatedIfm;
+                        break;
+                    case DiodeModel.Schottky:
+                        diode.ForwardVoltage = validatedVf;
+                        diode.ForwardMaxCurrent = null;
+                        break;
+                    case DiodeModel.Photo:
+                        diode.PhotoLit = chkPhotoLit.IsChecked == true;
+                        break;
                 }
             });
 
-            AddHintText("Anot sol uçta, katot çizgili uçta. Si 0,7 V, Ge 0,3 V eşik gerilimi; Zener ters yönde V_Z geriliminde iletime geçer (I_ZM için ör. 0,03 veya 30 mA).");
+            AddHintText("Anot sol uçta, katot çizgili uçta. Si 0,7 V, Ge 0,3 V eşik gerilimi; Zener ters yönde V_Z geriliminde iletime geçer (akım sınırları için ör. 0,015 veya 15 mA).");
+        }
+
+        private static LedColor SelectedLedColor(int index) => index switch
+        {
+            1 => LedColor.Yellow,
+            2 => LedColor.Orange,
+            3 => LedColor.Green,
+            4 => LedColor.Blue,
+            _ => LedColor.Red,
+        };
+
+        private void BuildVaricapForm(Varicap varicap)
+        {
+            Title = $"{varicap.Id} — Varikap Düzenle";
+            AddNameField(varicap.Id, id => varicap.Id = id);
+            AddField("Kapasitans (pF)", varicap.Capacitance * 1e12,
+                v => varicap.Capacitance = v * 1e-12, unitScale: 1e12);
+            AddHintText("Ters polarma altındaki eşdeğer kapasitans (ör. 100, 47 pF veya 1 nF).");
         }
 
         private void BuildSpdtSwitchForm(SpdtSwitch spdt)

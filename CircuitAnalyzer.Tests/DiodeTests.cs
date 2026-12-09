@@ -274,6 +274,11 @@ public class DiodeTests
         Assert.False(DependentSource.CanBeControl(new Diode(DiodeModel.Ge)));
         Assert.False(DependentSource.CanBeControl(new Diode(DiodeModel.Ideal)));
         Assert.False(DependentSource.CanBeControl(new Diode(DiodeModel.Zener)));
+        Assert.False(DependentSource.CanBeControl(new Diode(DiodeModel.Led)));
+        Assert.False(DependentSource.CanBeControl(new Diode(DiodeModel.IrLed)));
+        Assert.False(DependentSource.CanBeControl(new Diode(DiodeModel.Schottky)));
+        Assert.False(DependentSource.CanBeControl(new Diode(DiodeModel.Custom)));
+        Assert.False(DependentSource.CanBeControl(new Diode(DiodeModel.Photo)));
     }
 
     [Fact]

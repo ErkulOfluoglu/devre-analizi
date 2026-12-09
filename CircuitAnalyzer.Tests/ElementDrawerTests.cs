@@ -130,6 +130,19 @@ public class ElementDrawerTests
             Assert.False(win.IsElementDrawerOpen);
             Assert.False(win.RailSemiconductor.IsChecked);
             Assert.True(win.HandleKeyDown(Key.Escape));
+
+            // LED, Schottky, Foto diyot ve Varikap düğmeleri de aynı çekmecede
+            foreach (var btn in new[] { win.BtnAddLed, win.BtnAddSchottky, win.BtnAddPhotodiode, win.BtnAddVaricap })
+            {
+                win.RailSemiconductor.IsChecked = true;
+                Assert.True(win.IsElementDrawerOpen);
+
+                btn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+                Assert.False(win.IsElementDrawerOpen);
+                Assert.False(win.RailSemiconductor.IsChecked);
+                Assert.True(win.HandleKeyDown(Key.Escape));
+            }
         });
     }
 }

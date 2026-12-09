@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using CircuitAnalyzer.WPF.Models;
 using CircuitAnalyzer.WPF.Services;
+using CircuitAnalyzer.WPF.Themes;
 
 namespace CircuitAnalyzer.WPF.Views
 {
@@ -255,15 +258,20 @@ namespace CircuitAnalyzer.WPF.Views
                     }
 
                     var diodeRes = response.DiodeResults?.FirstOrDefault(d => string.Equals(d.Id, diode.Id, StringComparison.OrdinalIgnoreCase));
-                    string? stateText = diodeRes?.State?.Trim().ToUpperInvariant() switch
+                    string rawState = diodeRes?.State?.Trim().ToUpperInvariant() ?? string.Empty;
+                    string? stateText = string.IsNullOrEmpty(rawState)
+                        ? null
+                        : AnalysisPanel.FormatDiodeState(diodeRes?.Model ?? diode.NetlistModel, rawState);
+                    bool isConducting = rawState is "ON" or "ZENER";
+
+                    if (diode.Model == DiodeModel.Led && rawState == "ON" && diodeRes != null)
                     {
-                        "ON" => "iletimde",
-                        "ZENER" => "ters iletimde (V_Z)",
-                        "OFF" => "yalıtımda",
-                        _ => null
-                    };
+                        bool overCurrent = IsLedOverCurrent(diode.Id, diodeRes, response.Errors);
+                        AddLedGlow(diode, diodeRes, overCurrent);
+                    }
+
                     if (currentText != null || stateText != null)
-                        AddDiodeLabel(DiodeLabelAnchor(diode), currentText, stateText,
+                        AddDiodeLabel(DiodeLabelAnchor(diode), currentText, stateText, isConducting,
                             stacked: Math.Abs(diode.Rotation % 180 - 90) < 1);
                     continue;
                 }
@@ -543,8 +551,100 @@ namespace CircuitAnalyzer.WPF.Views
             return new Point(diode.Position.X, cy + Diode.TextZoneBelow);
         }
 
+        /// <summary>LED akımı I_FM sınırını aştı mı (DTO'daki I &gt; I_FM veya errors içindeki ⚠ satırı).</summary>
+        internal static bool IsLedOverCurrent(string diodeId, DiodeResultDto? diodeRes, IReadOnlyList<string>? errors)
+        {
+            if (diodeRes?.IFm is { } ifm && ifm > 0 && Math.Abs(diodeRes.I) > ifm * (1.0 + 1e-6))
+                return true;
+            if (errors == null || string.IsNullOrWhiteSpace(diodeId))
+                return false;
+            string pattern = $@"\b{Regex.Escape(diodeId)}\b";
+            return errors.Any(e => !string.IsNullOrEmpty(e) &&
+                                   e.Contains('⚠') &&
+                                   Regex.IsMatch(e, pattern, RegexOptions.IgnoreCase));
+        }
+
+        /// <summary>
+        /// İletimdeki LED için tuvalde diyotun arkasına yumuşak renkli hale, üçgen içine renk dolgusu
+        /// ve aşırı akım varsa uyarı çerçevesi ekler; sonuç temizlenince _items ile birlikte kalkar.
+        /// </summary>
+        private void AddLedGlow(Diode diode, DiodeResultDto diodeRes, bool overCurrent)
+        {
+            LedColor ledColor = Diode.TryParseLedColor(diodeRes.Color, out var parsed)
+                ? parsed
+                : diode.LedColor;
+
+            double cx = diode.Position.X + diode.VisualWidth / 2;
+            double cy = diode.Position.Y + diode.VisualHeight / 2;
+
+            // Yumuşak radyal hale (gövdenin arkasında)
+            const double haloSize = 56;
+            var halo = new Ellipse
+            {
+                Width = haloSize,
+                Height = haloSize,
+                Fill = LedColors.CreateHaloBrush(ledColor),
+                Opacity = 0.55,
+                IsHitTestVisible = false,
+                Tag = "LedHalo"
+            };
+            Canvas.SetLeft(halo, cx - haloSize / 2);
+            Canvas.SetTop(halo, cy - haloSize / 2);
+            Panel.SetZIndex(halo, -10);
+            _canvas.Children.Add(halo);
+            _items.Add(halo);
+
+            // Üçgen renk dolgusu: Brush.Circuit.Fill saydam olduğundan ZIndex = -5 gövde çizgisinin altında kalır
+            var triHost = new Canvas
+            {
+                Width = diode.VisualWidth,
+                Height = diode.VisualHeight,
+                IsHitTestVisible = false,
+                Tag = "LedTriangleFill",
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = diode.Rotation != 0 ? new RotateTransform(diode.Rotation) : Transform.Identity
+            };
+            var triFill = new Polygon
+            {
+                Points = new PointCollection
+                {
+                    new Point(28, 9),
+                    new Point(50, 20),
+                    new Point(28, 31)
+                },
+                Fill = LedColors.CreateFillBrush(ledColor),
+                IsHitTestVisible = false
+            };
+            triHost.Children.Add(triFill);
+            Canvas.SetLeft(triHost, diode.Position.X);
+            Canvas.SetTop(triHost, diode.Position.Y);
+            Panel.SetZIndex(triHost, -5);
+            _canvas.Children.Add(triHost);
+            _items.Add(triHost);
+
+            if (overCurrent)
+            {
+                const double ringSize = 42;
+                var warnRing = new Ellipse
+                {
+                    Width = ringSize,
+                    Height = ringSize,
+                    Fill = Brushes.Transparent,
+                    StrokeThickness = 2.2,
+                    IsHitTestVisible = false,
+                    Tag = "LedOverCurrentOutline"
+                };
+                warnRing.SetResourceReference(Shape.StrokeProperty, "Brush.Warning");
+                Canvas.SetLeft(warnRing, cx - ringSize / 2);
+                Canvas.SetTop(warnRing, cy - ringSize / 2);
+                Panel.SetZIndex(warnRing, 10);
+                _canvas.Children.Add(warnRing);
+                _items.Add(warnRing);
+            }
+        }
+
         /// <summary>"3,667 mA (2→3) · iletimde": akım akım renginde, durum kendi renginde ve kalın.</summary>
-        private void AddDiodeLabel(Point position, string? currentText, string? stateText, bool stacked)
+        private void AddDiodeLabel(Point position, string? currentText, string? stateText, bool isConducting, bool stacked)
         {
             // Dikey diyotun sağında yer dar: yan koldaki elemanın etiketine taşmasın diye durum
             // alt satıra iner. Yatayda alt satır, paralel koldaki diyotun yazısını örterdi.
@@ -577,7 +677,6 @@ namespace CircuitAnalyzer.WPF.Views
                 }
                 var state = new Span { FontWeight = FontWeights.Bold };
                 state.Inlines.AddRange(SubscriptText.ToInlines(stateText, 12));
-                bool isConducting = stateText == "iletimde" || stateText == "ters iletimde (V_Z)";
                 state.SetResourceReference(TextElement.ForegroundProperty,
                     isConducting ? "Brush.Success" : "Brush.Text.Secondary");
                 tb.Inlines.Add(state);

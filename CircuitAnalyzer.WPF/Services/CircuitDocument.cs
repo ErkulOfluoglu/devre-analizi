@@ -90,7 +90,7 @@ namespace CircuitAnalyzer.WPF.Services
             [JsonPropertyName("balanced")] public bool? Balanced { get; set; }
             [JsonPropertyName("z")] public List<double[]>? Z { get; set; }
 
-            // ── Diyot ("DIODE"): model ("IDEAL", "SI", "GE", "ZENER"), Zener için vz ve isteğe bağlı izm ──
+            // ── Diyot ("DIODE"): model ("IDEAL", "SI", "GE", "ZENER", "LED", "IRLED", "SCHOTTKY", "CUSTOM", "PHOTO") ──
             [JsonPropertyName("model")]
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public string? Model { get; set; }
@@ -100,6 +100,18 @@ namespace CircuitAnalyzer.WPF.Services
             [JsonPropertyName("izm")]
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public double? Izm { get; set; }
+            [JsonPropertyName("vf")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public double? Vf { get; set; }
+            [JsonPropertyName("ifm")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public double? Ifm { get; set; }
+            [JsonPropertyName("color")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public string? Color { get; set; }
+            [JsonPropertyName("light")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public bool? Light { get; set; }
         }
 
         public sealed class WireData
@@ -262,11 +274,36 @@ namespace CircuitAnalyzer.WPF.Services
                 case Diode diode:
                     d.Type = "DIODE";
                     d.Model = diode.NetlistModel;
-                    if (diode.Model == DiodeModel.Zener)
+                    switch (diode.Model)
                     {
-                        d.Vz = diode.ZenerVoltage;
-                        d.Izm = diode.ZenerMaxCurrent;
+                        case DiodeModel.Zener:
+                            d.Vz = diode.ZenerVoltage;
+                            d.Izm = diode.ZenerMaxCurrent;
+                            break;
+                        case DiodeModel.Led:
+                        {
+                            var preset = Diode.LedPreset(diode.LedColor);
+                            d.Color = preset.NetlistCode;
+                            d.Vf = diode.ForwardVoltage;
+                            d.Ifm = diode.ForwardMaxCurrent ?? preset.MaxCurrent;
+                            break;
+                        }
+                        case DiodeModel.IrLed:
+                        case DiodeModel.Custom:
+                            d.Vf = diode.ForwardVoltage;
+                            d.Ifm = diode.ForwardMaxCurrent;
+                            break;
+                        case DiodeModel.Schottky:
+                            d.Vf = diode.ForwardVoltage;
+                            break;
+                        case DiodeModel.Photo:
+                            d.Light = diode.PhotoLit;
+                            break;
                     }
+                    break;
+                case Varicap vc:
+                    d.Type = "VARICAP";
+                    d.Value = vc.Capacitance;
                     break;
                 default:
                     throw new NotSupportedException($"Kaydedilemeyen eleman türü: {e.GetType().Name}");
@@ -533,21 +570,58 @@ namespace CircuitAnalyzer.WPF.Services
                     {
                         var model = (d.Model ?? "").Trim().ToUpperInvariant() switch
                         {
-                            "IDEAL" => DiodeModel.Ideal,
-                            "GE" => DiodeModel.Ge,
-                            "ZENER" => DiodeModel.Zener,
-                            _ => DiodeModel.Si,
+                            "IDEAL"    => DiodeModel.Ideal,
+                            "GE"       => DiodeModel.Ge,
+                            "ZENER"    => DiodeModel.Zener,
+                            "LED"      => DiodeModel.Led,
+                            "IRLED"    => DiodeModel.IrLed,
+                            "SCHOTTKY" => DiodeModel.Schottky,
+                            "CUSTOM"   => DiodeModel.Custom,
+                            "PHOTO"    => DiodeModel.Photo,
+                            _          => DiodeModel.Si,
                         };
                         var diode = new Diode(model);
-                        if (model == DiodeModel.Zener)
+                        switch (model)
                         {
-                            if (d.Vz is { } vz && double.IsFinite(vz) && vz > 0)
-                                diode.ZenerVoltage = vz;
-                            if (d.Izm is { } izm && double.IsFinite(izm) && izm > 0)
-                                diode.ZenerMaxCurrent = izm;
+                            case DiodeModel.Zener:
+                                if (d.Vz is { } vz && double.IsFinite(vz) && vz > 0)
+                                    diode.ZenerVoltage = vz;
+                                if (d.Izm is { } izm && double.IsFinite(izm) && izm > 0)
+                                    diode.ZenerMaxCurrent = izm;
+                                break;
+                            case DiodeModel.Led:
+                                if (Diode.TryParseLedColor(d.Color, out var color))
+                                {
+                                    diode.LedColor = color;
+                                    var preset = Diode.LedPreset(color);
+                                    diode.ForwardVoltage = preset.ForwardVoltage;
+                                    diode.ForwardMaxCurrent = preset.MaxCurrent;
+                                }
+                                if (d.Vf is { } ledVf && double.IsFinite(ledVf) && ledVf > 0)
+                                    diode.ForwardVoltage = ledVf;
+                                if (d.Ifm is { } ledIfm && double.IsFinite(ledIfm) && ledIfm > 0)
+                                    diode.ForwardMaxCurrent = ledIfm;
+                                break;
+                            case DiodeModel.IrLed:
+                            case DiodeModel.Custom:
+                                if (d.Vf is { } vf && double.IsFinite(vf) && vf > 0)
+                                    diode.ForwardVoltage = vf;
+                                if (d.Ifm is { } ifm && double.IsFinite(ifm) && ifm > 0)
+                                    diode.ForwardMaxCurrent = ifm;
+                                break;
+                            case DiodeModel.Schottky:
+                                if (d.Vf is { } sVf && double.IsFinite(sVf) && sVf > 0)
+                                    diode.ForwardVoltage = sVf;
+                                break;
+                            case DiodeModel.Photo:
+                                if (d.Light is { } lit)
+                                    diode.PhotoLit = lit;
+                                break;
                         }
                         return diode;
                     }
+                case "VARICAP":
+                    return new Varicap { Capacitance = V(d.Value, "kapasite") };
                 default:
                     throw new CircuitFileException($"Tanınmayan eleman türü: “{d.Type}”. Dosya daha yeni bir sürümle kaydedilmiş olabilir.");
             }

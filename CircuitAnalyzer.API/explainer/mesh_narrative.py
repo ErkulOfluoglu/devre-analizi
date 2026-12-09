@@ -350,9 +350,13 @@ def _element_currents_section(ctx: _Ctx, ma: MeshAnalysis, signs, elements) -> _
             continue
         if e.params.get("diode_of"):
             if e.params.get("zener_state") == "ZENER":
-                # Ters iletimdeki zenerin eşdeğer kaynağı: + ucu katotta, akım katot → anot (I_Z) pozitif
-                s.math(f"I_{eid} (I_Z) = {_combo(sg_map, paren_multi=False)} = {ctx.val(ib, 'A')}  "
-                       f"(ters iletimde zener; katot → anot, {_flow_text(p, n)})")
+                if e.params.get("model") == "PHOTO":
+                    s.math(f"I_{eid} = {_combo(sg_map, paren_multi=False)} = {ctx.val(ib, 'A')}  "
+                           f"(aydınlık foto diyot, ters iletimde; katot → anot, {_flow_text(p, n)})")
+                else:
+                    # Ters iletimdeki zenerin eşdeğer kaynağı: + ucu katotta, akım katot → anot (I_Z) pozitif
+                    s.math(f"I_{eid} (I_Z) = {_combo(sg_map, paren_multi=False)} = {ctx.val(ib, 'A')}  "
+                           f"(ters iletimde zener; katot → anot, {_flow_text(p, n)})")
             else:
                 # İletimdeki diyotun eşdeğer kaynağı: + ucu anotta, akım anot → katot pozitif
                 s.math(f"I_{eid} = {_combo(sg_map, paren_multi=False)} = {ctx.val(ib, 'A')}  "

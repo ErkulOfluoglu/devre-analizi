@@ -371,6 +371,7 @@ namespace CircuitAnalyzer.WPF.Services
             Resistor => "R",
             DependentSource dep => dep.IdPrefix,
             Capacitor => "C",
+            Varicap => "C",
             Inductor => "L",
             ImpedanceElement => "Z",
             AcVoltageSource => "VAC",

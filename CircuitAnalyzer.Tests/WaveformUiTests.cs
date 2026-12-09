@@ -845,9 +845,9 @@ public class WaveformUiTests
     }
 
     [Fact]
-    public void ExampleCircuit_AcClamperSiSquare_IsLastAndHasExpectedNetlistTopology()
+    public void ExampleCircuit_AcClamperSiSquare_HasStableIndexAndExpectedNetlistTopology()
     {
-        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.AcClamperSiSquare, ExampleCircuits.All[^1]);
+        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.AcClamperSiSquare, ExampleCircuits.All[12]);
 
         var c = ExampleCircuits.AcClamperSiSquare();
         Assert.Equal("Kenetleyici: Si Diyot (kare dalga)", c.Name);

@@ -16,6 +16,7 @@ from typing import List
 
 from explainer.formatting import MINUS, ek, eng, num, paren
 from models.response import ExplanationBlock, ExplanationSection
+from solver.diode import MODEL_LABELS as _DIODE_MODEL_LABELS, diode_label
 
 
 class _Sec:
@@ -30,7 +31,7 @@ class _Sec:
         return ExplanationSection(title=self.title, blocks=self.blocks)
 
 
-_MODEL_LABELS = {"IDEAL": "ideal", "SI": "Si", "GE": "Ge", "ZENER": "Zener"}
+_MODEL_LABELS = dict(_DIODE_MODEL_LABELS)
 _STATE_LABELS = {"ON": "iletimde", "ZENER": "ters iletimde (zener bölgesi)", "OFF": "yalıtımda"}
 _SHAPE_LABELS = {"SINE": "sinüs", "SQUARE": "kare", "TRIANGLE": "üçgen"}
 
@@ -43,7 +44,14 @@ def _diode_spec(d) -> str:
     m = d.params["model"]
     if m == "ZENER":
         return f"{d.id} (Zener, V_Z = {_volts(d.params['v_z'])}, V_F = {_volts(d.params['v_t'])})"
-    return f"{d.id} ({_MODEL_LABELS.get(m, m)}, V_T = {_volts(d.params['v_t'])})"
+    lbl = diode_label(m, d.params.get("color"), d.params.get("light"))
+    vt = d.params["v_t"]
+    typical = (
+        (m == "SCHOTTKY" and abs(vt - 0.3) < 1e-12)
+        or (m == "IRLED" and abs(vt - 1.2) < 1e-12)
+    )
+    suffix = " — tipik değer" if typical else ""
+    return f"{d.id} ({lbl}, V_T = {_volts(vt)}{suffix})"
 
 
 def _and(items: List[str]) -> str:

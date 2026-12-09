@@ -709,9 +709,12 @@ def _currents(ctx: _Ctx, mark: str = "", passive_only: bool = False,
         for line in current_lines(ctx.diodes, ctx.i):
             s.math(line)
         if any(d.state in ("ON", "ZENER") for d in ctx.diodes.diodes):
-            if any(d.state == "ZENER" for d in ctx.diodes.diodes):
+            if any(d.state == "ZENER" and d.is_zener for d in ctx.diodes.diodes):
                 s.note("İletimdeki diyotun akımı, eşdeğer kaynağa bağlı elemanların akımlarından KCL "
                        "ile bulunur (doğru iletimde anot → katot, zener bölgesinde katot → anot).")
+            elif any(d.state == "ZENER" for d in ctx.diodes.diodes):
+                s.note("İletimdeki diyotun akımı, eşdeğer kaynağa bağlı elemanların akımlarından KCL "
+                       "ile bulunur (doğru iletimde anot → katot, aydınlık foto diyotta ters iletimde katot → anot).")
             else:
                 s.note("İletimdeki diyotun akımı, eşdeğer kaynağa bağlı elemanların akımlarından KCL "
                        "ile bulunur; akım anottan katoda doğru pozitiftir.")

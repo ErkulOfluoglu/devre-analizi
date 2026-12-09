@@ -295,6 +295,47 @@ namespace CircuitAnalyzer.WPF
             BeginPlacement(zener, $"{zener.Id} (Zener — Vz = 5,1 V) eklendi — Sürükle/Sağ-tık/Çift-tık");
         }
 
+        private void BtnAddLed_Click(object sender, RoutedEventArgs e)
+        {
+            var led = new Diode(DiodeModel.Led)
+            {
+                Id = $"D{_diodeCounter + 1}"
+            };
+
+            BeginPlacement(led, $"{led.Id} (LED — kırmızı, V_F = 1,8 V) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
+        private void BtnAddSchottky_Click(object sender, RoutedEventArgs e)
+        {
+            var schottky = new Diode(DiodeModel.Schottky)
+            {
+                Id = $"D{_diodeCounter + 1}"
+            };
+
+            BeginPlacement(schottky, $"{schottky.Id} (Schottky — V_F = 0,3 V) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
+        private void BtnAddPhotodiode_Click(object sender, RoutedEventArgs e)
+        {
+            var photo = new Diode(DiodeModel.Photo)
+            {
+                Id = $"D{_diodeCounter + 1}"
+            };
+
+            BeginPlacement(photo, $"{photo.Id} (Foto diyot — karanlık) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
+        private void BtnAddVaricap_Click(object sender, RoutedEventArgs e)
+        {
+            var varicap = new Varicap
+            {
+                Id = $"C{_capacitorCounter + 1}",
+                Capacitance = 100e-12
+            };
+
+            BeginPlacement(varicap, $"{varicap.Id} (Varikap — 100 pF) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
         /// <summary>
         /// Bağımlı kaynağı yerleştirme moduna girmeden hemen ekler (E1, G1, H1, F1…): görünür alanın
         /// ortasına en yakın boş yere konur. Kontrol elemanı çift tıklayınca açılan düzenleyiciden

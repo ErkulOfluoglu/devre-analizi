@@ -485,6 +485,42 @@
                                     <TextBlock Text="Zener" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
+                            <Button x:Name="BtnAddLed"
+                                    Style="{DynamicResource Button.Nav}"
+                                    ToolTip="Işık yayan diyot — LED (varsayılan kırmızı, V_F = 1,8 V, I_FM = 15 mA). Devrede D1, D2… diye adlandırılır."
+                                    Click="BtnAddLed_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <controls:Icon Data="{DynamicResource Icon.Led}" Width="20" Height="20" Margin="0,0,12,0"/>
+                                    <TextBlock Text="LED" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnAddSchottky"
+                                    Style="{DynamicResource Button.Nav}"
+                                    ToolTip="Schottky diyot (düşük eşik gerilimi, varsayılan V_F = 0,3 V). Devrede D1, D2… diye adlandırılır."
+                                    Click="BtnAddSchottky_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <controls:Icon Data="{DynamicResource Icon.Schottky}" Width="20" Height="20" Margin="0,0,12,0"/>
+                                    <TextBlock Text="Schottky" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnAddPhotodiode"
+                                    Style="{DynamicResource Button.Nav}"
+                                    ToolTip="Foto diyot (karanlıkta ters yönde açık devre, aydınlıkta kısa devre). Devrede D1, D2… diye adlandırılır."
+                                    Click="BtnAddPhotodiode_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <controls:Icon Data="{DynamicResource Icon.Photodiode}" Width="20" Height="20" Margin="0,0,12,0"/>
+                                    <TextBlock Text="Foto diyot" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnAddVaricap"
+                                    Style="{DynamicResource Button.Nav}"
+                                    ToolTip="Varikap (varaktör) diyot: ters polarma altında kapasitans (varsayılan 100 pF). Devrede C1, C2… diye adlandırılır."
+                                    Click="BtnAddVaricap_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <controls:Icon Data="{DynamicResource Icon.Varicap}" Width="20" Height="20" Margin="0,0,12,0"/>
+                                    <TextBlock Text="Varikap" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                         <StackPanel x:Name="DrawerMeasure" Visibility="Collapsed">
                             <Button x:Name="BtnAddProbe"

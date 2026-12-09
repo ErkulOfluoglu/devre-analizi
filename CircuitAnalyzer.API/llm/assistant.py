@@ -122,6 +122,12 @@ _NOTES_DIODE = [
     "akımı anottan katoda doğru pozitiftir. Ters polarmada ya da V_AK < V_T ise YALITIMDADIR, açık devredir (I = 0).",
     "Eşik gerilimleri: ideal diyot V_T = 0 V, silisyum (Si) V_T = 0,7 V, germanyum (Ge) V_T = 0,3 V. İletimdeki "
     "diyotun harcadığı güç P = V_T·I'dır.",
+    "LED'in eşik gerilimi V_F renge göre değişir (kırmızı 1,8 V, sarı/turuncu 2,0 V, yeşil 2,2 V, mavi 3,0 V; "
+    "IR LED tipik 1,2 V); akımı en büyük ileri akım I_FM'yi aşmamalı ve ön direnç R = (V_K − ΣV_T) / I ile "
+    "seçilmelidir. Schottky diyot düşük eşik gerilimli (tipik 0,3 V) ve hızlı anahtarlamalıdır.",
+    "Foto diyot ters polarmada karanlıkta açık devre, aydınlıkta kısa devre gibi davranır (ideal model). "
+    "Varikap diyot ters polarmada gerilimle ayarlanan kondansatör gibi çalışır; doğru polarmada normal diyot "
+    "gibi iletime geçer.",
     "Süperpozisyon, Thevenin, Norton, Millman ve kaynak dönüşümü yalnızca doğrusal devrelerde geçerlidir; diyotlu "
     "devre, diyot durumları belirlendikten sonra elde edilen elektriksel eşdeğer devre üzerinde düğüm ya da çevre "
     "yöntemiyle çözülür.",
@@ -213,6 +219,9 @@ def describe_element(e: ParsedElement, value_basis: str = "PEAK") -> str:
     if t == ElementType.RESISTOR:
         return f"{eid}: direnç {eng(e.value, 'Ω')}, {between}"
     if t == ElementType.CAPACITOR:
+        if p.get("varicap"):
+            return (f"{eid}: varikap diyot (ters polarmada kondansatör {eng(e.value, 'F')}), "
+                    f"anot {_node(e.node_positive)}, katot {_node(e.node_negative)}")
         return f"{eid}: kondansatör {eng(e.value, 'F')}, {between}"
     if t == ElementType.INDUCTOR:
         return f"{eid}: bobin {eng(e.value, 'H')}, {between}"
@@ -289,7 +298,37 @@ def describe_element(e: ParsedElement, value_basis: str = "PEAK") -> str:
                 state_txt = "; program çözdü: YALITIMDA (açık devre, I = 0)"
             return (f"{eid}: zener diyot ({vz_txt}{izm_txt}, doğru polarma V_F = 0,7 V); "
                     f"anot {_node(e.node_positive)}, katot {_node(e.node_negative)}{state_txt}")
-        model = {"IDEAL": "ideal", "SI": "silisyum (Si)", "GE": "germanyum (Ge)"}.get(p.get("model"), p.get("model"))
+        if p.get("model") == "PHOTO":
+            light_txt = "aydınlık" if p.get("light") else "karanlık"
+            state = p.get("state")
+            state_txt = ""
+            if state == "ZENER":
+                i = p.get("i")
+                state_txt = "; program çözdü: TERS İLETİMDE / AYDINLIK KISA DEVRE (0 V" + (
+                    f", I = {eng(i, 'A')} katot → anot)" if isinstance(i, (int, float)) else ")")
+            elif state == "ON":
+                i = p.get("i")
+                state_txt = "; program çözdü: DOĞRU İLETİMDE (yerine 0,7 V'luk gerilim kaynağı konur" + (
+                    f", I_D = {eng(i, 'A')} anot → katot)" if isinstance(i, (int, float)) else ")")
+            elif state == "OFF":
+                state_txt = "; program çözdü: YALITIMDA (açık devre, I_D = 0)"
+            return (f"{eid}: foto diyot ({light_txt}, doğru polarma V_T = {num(p.get('v_t', e.value))} V); "
+                    f"anot {_node(e.node_positive)}, katot {_node(e.node_negative)}{state_txt}")
+        from solver.diode import LED_COLOR_LABELS
+        m_key = p.get("model")
+        if m_key == "LED":
+            c_tr = LED_COLOR_LABELS.get((p.get("color") or "RED").upper(), p.get("color") or "")
+            model = f"{c_tr} LED".strip()
+        else:
+            model = {
+                "IDEAL": "ideal",
+                "SI": "silisyum (Si)",
+                "GE": "germanyum (Ge)",
+                "IRLED": "kızılötesi (IR) LED",
+                "SCHOTTKY": "Schottky",
+                "CUSTOM": "özel diyot",
+            }.get(m_key, m_key)
+        ifm_txt = f", I_FM = {eng(p['i_fm'], 'A')}" if p.get("i_fm") is not None else ""
         state = p.get("state")
         state_txt = ""
         if state == "ON":
@@ -298,7 +337,7 @@ def describe_element(e: ParsedElement, value_basis: str = "PEAK") -> str:
                 f", I_D = {eng(i, 'A')} anot → katot)" if isinstance(i, (int, float)) else ")")
         elif state == "OFF":
             state_txt = "; program çözdü: YALITIMDA (açık devre, I_D = 0)"
-        return (f"{eid}: diyot, {model}, eşik gerilimi V_T = {num(p.get('v_t', e.value))} V; "
+        return (f"{eid}: diyot, {model}, eşik gerilimi V_T = {num(p.get('v_t', e.value))} V{ifm_txt}; "
                 f"anot {_node(e.node_positive)}, katot {_node(e.node_negative)}{state_txt}")
     if t in DEPENDENT_SOURCES:
         # Ters kontrolde eksi yazılmaz; V_R2 / I_R2 ekrandaki işaretlere göre tanımlanır
@@ -418,9 +457,10 @@ def build_messages(
     kinds = {e.element_type for e in parsed.elements}
     has_z = any(e.element_type == ElementType.DIODE and e.params.get("model") == "ZENER"
                 for e in parsed.elements)
+    has_d = ElementType.DIODE in kinds or any(e.params.get("varicap") for e in parsed.elements)
     notes = concept_notes(analysis_type, is_dc,
                           has_c=ElementType.CAPACITOR in kinds, has_l=ElementType.INDUCTOR in kinds,
-                          has_d=ElementType.DIODE in kinds, has_z=has_z)
+                          has_d=has_d, has_z=has_z)
     ctx = [_rules_for(basis), "", notes, "",
            circuit_text(parsed, is_dc, frequency), f"Yöntem: {method}", ""]
     if practice:
@@ -479,10 +519,13 @@ def known_values(parsed: ParsedCircuit, results: AnalysisResults, frequency: Opt
         if e.element_type == ElementType.THREE_PHASE_LOAD:
             for z in e.params["z"]:
                 put(z, "Ω")
-        if e.element_type == ElementType.DIODE and e.params.get("model") == "ZENER":
-            put(e.params.get("v_z"), "V")
-            put(e.params.get("v_t"), "V")
-            put(e.params.get("i_zm"), "A")
+        if e.element_type == ElementType.DIODE:
+            if e.params.get("model") == "ZENER":
+                put(e.params.get("v_z"), "V")
+                put(e.params.get("v_t"), "V")
+                put(e.params.get("i_zm"), "A")
+            elif e.params.get("i_fm") is not None:
+                put(e.params.get("i_fm"), "A")
     if frequency:
         put(frequency, "Hz")
         put(2 * 3.141592653589793 * frequency, "rad/s")

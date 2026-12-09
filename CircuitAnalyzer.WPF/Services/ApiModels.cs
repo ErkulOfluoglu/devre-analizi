@@ -686,6 +686,9 @@ namespace CircuitAnalyzer.WPF.Services
         [JsonPropertyName("v_t")] public double VT { get; set; }
         [JsonPropertyName("vz")] public double? Vz { get; set; }
         [JsonPropertyName("izm")] public double? Izm { get; set; }
+        [JsonPropertyName("color")] public string? Color { get; set; }
+        [JsonPropertyName("i_fm")] public double? IFm { get; set; }
+        [JsonPropertyName("light")] public bool? Light { get; set; }
         [JsonPropertyName("state")] public string State { get; set; } = "";
         [JsonPropertyName("v_ak")] public double VAk { get; set; }
         [JsonPropertyName("i")] public double I { get; set; }

@@ -130,6 +130,19 @@ DIODE_TYPES = (ElementType.DIODE,)
 # Diyot modelleri ve kitaptaki eşik gerilimleri V_T (Selek, Elektronik-1: Si 0,7 V, Ge 0,3 V)
 DIODE_MODELS = {"IDEAL": 0.0, "SI": 0.7, "GE": 0.3}
 
+# Ders notlarındaki LED tablosu: renk → (eşik gerilimi V_F [V], en büyük ileri akım I_FM [A]).
+# Schottky (0,3 V) ve IR LED (1,2 V) için ders kaynakları sabit sayı vermez; tipik değerlerdir.
+LED_COLOR_DEFAULTS: Dict[str, Tuple[float, float]] = {
+    "RED": (1.8, 15e-3),
+    "YELLOW": (2.0, 15e-3),
+    "ORANGE": (2.0, 15e-3),
+    "GREEN": (2.2, 15e-3),
+    "BLUE": (3.0, 30e-3),
+}
+IRLED_DEFAULT_VF = 1.2
+SCHOTTKY_DEFAULT_VF = 0.3
+PHOTO_DEFAULT_VF = 0.7
+
 # Bağımlı kaynakların Türkçe adı ve kontrol cümlesi (anlatım / asistan için)
 DEPENDENT_NAMES = {
     ElementType.VCVS: "Gerilim kontrollü gerilim kaynağı",
@@ -288,8 +301,9 @@ _PATTERNS = {
     "resistor": re.compile(
         r"^(R\w+)\s+(\w+)\s+(\w+)\s+([\w.eE+-]+)\s*$", re.IGNORECASE
     ),
+    # İsteğe bağlı VARICAP eki: varikap diyot (ters polarmada kondansatör; uç sırası anot, katot)
     "capacitor": re.compile(
-        r"^(C\w+)\s+(\w+)\s+(\w+)\s+([\w.eE+-]+)\s*$", re.IGNORECASE
+        r"^(C\w+)\s+(\w+)\s+(\w+)\s+([\w.eE+-]+)(?:\s+(VARICAP))?\s*$", re.IGNORECASE
     ),
     "inductor": re.compile(
         r"^(L\w+)\s+(\w+)\s+(\w+)\s+([\w.eE+-]+)\s*$", re.IGNORECASE
@@ -573,15 +587,17 @@ def _parse_element_line(
             value=value
         )
 
-    # ── Kapasitör: C1 2 0 10u ──
+    # ── Kapasitör: C1 2 0 10u  /  C3 a k 100p VARICAP ──
     m = _PATTERNS["capacitor"].match(line)
     if m and m.group(1)[0].upper() == "C":
+        params = {"varicap": True} if m.group(5) else {}
         return ParsedElement(
             id=m.group(1),
             element_type=ElementType.CAPACITOR,
             node_positive=m.group(2),
             node_negative=m.group(3),
-            value=parse_spice_value(m.group(4))
+            value=parse_spice_value(m.group(4)),
+            params=params,
         )
 
     # ── Bobin: L1 1 2 100m ──
@@ -821,28 +837,157 @@ def _parse_diode(
             params={"model": "ZENER", "v_t": 0.7, "v_f": 0.7, "v_z": vz, "i_zm": izm},
         )
 
-    if model not in DIODE_MODELS:
-        _reject(circuit,
-                f"Satır {line_num}: {did} diyotunun modeli '{m.group(4)}' tanınmadı. Model IDEAL "
-                "(ideal diyot, V_T = 0 V), SI (silisyum, V_T = 0,7 V), GE (germanyum, "
-                "V_T = 0,3 V) ya da ZENER (VZ=<değer> [IZM=<değer>]) olmalı.")
-        return None
-    if rest:
-        _reject(circuit,
-                f"Satır {line_num}: {did} ({model}) diyotu ek parametre almaz → '{line}'. "
-                "Beklenen biçim: D1 <anot> <katot> IDEAL|SI|GE.")
-        return None
-    if anode == cathode:
-        _reject(circuit,
-                f"Satır {line_num}: {did} diyotunun anot ve katodu aynı düğüme (Düğüm {anode}) "
-                "bağlı; böyle bir diyot devreyi değiştirmez. Uçlarını farklı düğümlere bağlayın.")
-        return None
-    v_t = DIODE_MODELS[model]
-    return ParsedElement(
-        id=did, element_type=ElementType.DIODE,
-        node_positive=anode, node_negative=cathode, value=v_t,
-        params={"model": model, "v_t": v_t},
-    )
+    if model in DIODE_MODELS:
+        if rest:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} ({model}) diyotu ek parametre almaz → '{line}'. "
+                    "Beklenen biçim: D1 <anot> <katot> IDEAL|SI|GE.")
+            return None
+        if anode == cathode:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} diyotunun anot ve katodu aynı düğüme (Düğüm {anode}) "
+                    "bağlı; böyle bir diyot devreyi değiştirmez. Uçlarını farklı düğümlere bağlayın.")
+            return None
+        v_t = DIODE_MODELS[model]
+        return ParsedElement(
+            id=did, element_type=ElementType.DIODE,
+            node_positive=anode, node_negative=cathode, value=v_t,
+            params={"model": model, "v_t": v_t},
+        )
+
+    if model in ("LED", "IRLED", "SCHOTTKY", "CUSTOM", "PHOTO"):
+        if anode == cathode:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} diyotunun anot ve katodu aynı düğüme (Düğüm {anode}) "
+                    "bağlı; böyle bir diyot devreyi değiştirmez. Uçlarını farklı düğümlere bağlayın.")
+            return None
+        allowed_keys = {
+            "LED": ("COLOR", "VF", "IFM"),
+            "IRLED": ("VF", "IFM"),
+            "SCHOTTKY": ("VF",),
+            "CUSTOM": ("VF", "IFM"),
+            "PHOTO": ("LIGHT",),
+        }[model]
+        known_diode_keys = ("COLOR", "VF", "IFM", "LIGHT", "VZ", "IZM")
+        kv_raw: Dict[str, str] = {}
+        for tok in rest.split():
+            if "=" not in tok:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} ({model}) diyotunda '{tok}' parametresi anlaşılamadı; "
+                        "anahtar=değer biçiminde yazılmalı.")
+                return None
+            k_raw, v_raw = tok.split("=", 1)
+            k = k_raw.upper()
+            if k not in allowed_keys:
+                if k in known_diode_keys:
+                    _reject(circuit,
+                            f"Satır {line_num}: {did} ({model}) diyotunda '{k_raw}' parametresi kullanılamaz; "
+                            f"yalnızca {', '.join(allowed_keys)} kullanılabilir.")
+                else:
+                    _reject(circuit,
+                            f"Satır {line_num}: {did} ({model}) diyotunda '{k_raw}' parametresi tanınmadı; "
+                            f"yalnızca {', '.join(allowed_keys)} kullanılabilir.")
+                return None
+            if k in kv_raw:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} ({model}) diyotunda {k} parametresi birden fazla kez yazılmış.")
+                return None
+            kv_raw[k] = v_raw
+
+        vf: Optional[float] = None
+        if "VF" in kv_raw:
+            try:
+                val = parse_spice_value(kv_raw["VF"])
+            except ValueError:
+                val = float("nan")
+            if not math.isfinite(val) or val <= 0.0 or val > 10.0:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} ({model}) diyotunun VF (eşik gerilimi) değeri "
+                        "0 ile 10 V arasında pozitif bir sayı olmalı (0 < VF ≤ 10 V, örnek: VF=1.8).")
+                return None
+            vf = val
+
+        ifm: Optional[float] = None
+        if "IFM" in kv_raw:
+            try:
+                val = parse_spice_value(kv_raw["IFM"])
+            except ValueError:
+                val = float("nan")
+            if not math.isfinite(val) or val <= 0.0:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} ({model}) diyotunun IFM (en büyük ileri akım) değeri "
+                        "pozitif bir sayı olmalı (örnek: IFM=15m).")
+                return None
+            ifm = val
+
+        if model == "LED":
+            color = kv_raw.get("COLOR", "RED").upper()
+            if color not in LED_COLOR_DEFAULTS:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} LED diyotunda '{kv_raw['COLOR']}' rengi tanınmadı; "
+                        "geçerli renkler: RED, YELLOW, ORANGE, GREEN, BLUE.")
+                return None
+            def_vf, def_ifm = LED_COLOR_DEFAULTS[color]
+            v_t = vf if vf is not None else def_vf
+            i_fm = ifm if ifm is not None else def_ifm
+            return ParsedElement(
+                id=did, element_type=ElementType.DIODE,
+                node_positive=anode, node_negative=cathode, value=v_t,
+                params={"model": "LED", "v_t": v_t, "color": color, "i_fm": i_fm},
+            )
+
+        if model == "IRLED":
+            v_t = vf if vf is not None else IRLED_DEFAULT_VF
+            return ParsedElement(
+                id=did, element_type=ElementType.DIODE,
+                node_positive=anode, node_negative=cathode, value=v_t,
+                params={"model": "IRLED", "v_t": v_t, "i_fm": ifm},
+            )
+
+        if model == "SCHOTTKY":
+            v_t = vf if vf is not None else SCHOTTKY_DEFAULT_VF
+            return ParsedElement(
+                id=did, element_type=ElementType.DIODE,
+                node_positive=anode, node_negative=cathode, value=v_t,
+                params={"model": "SCHOTTKY", "v_t": v_t},
+            )
+
+        if model == "CUSTOM":
+            if vf is None:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} özel (CUSTOM) diyotu için VF (eşik gerilimi) zorunludur "
+                        "(örnek: D1 1 2 CUSTOM VF=0.45 [IFM=10m]).")
+                return None
+            return ParsedElement(
+                id=did, element_type=ElementType.DIODE,
+                node_positive=anode, node_negative=cathode, value=vf,
+                params={"model": "CUSTOM", "v_t": vf, "i_fm": ifm},
+            )
+
+        # PHOTO: ters polarmada karanlıkta açık devre, aydınlıkta kısa devre (v_z = 0.0)
+        light_str = kv_raw.get("LIGHT", "OFF").upper()
+        if light_str not in ("ON", "OFF"):
+            _reject(circuit,
+                    f"Satır {line_num}: {did} foto diyotunda LIGHT değeri '{kv_raw['LIGHT']}' geçersiz; "
+                    "ON (aydınlık) veya OFF (karanlık) olmalı.")
+            return None
+        light = light_str == "ON"
+        params = {"model": "PHOTO", "v_t": PHOTO_DEFAULT_VF, "light": light}
+        if light:
+            params["v_z"] = 0.0
+        return ParsedElement(
+            id=did, element_type=ElementType.DIODE,
+            node_positive=anode, node_negative=cathode, value=PHOTO_DEFAULT_VF,
+            params=params,
+        )
+
+    _reject(circuit,
+            f"Satır {line_num}: {did} diyotunun modeli '{m.group(4)}' tanınmadı. Model IDEAL "
+            "(ideal diyot, V_T = 0 V), SI (silisyum, V_T = 0,7 V), GE (germanyum, "
+            "V_T = 0,3 V), ZENER (VZ=<değer> [IZM=<değer>]), LED ([COLOR=…] [VF=…] [IFM=…]), "
+            "IRLED ([VF=…] [IFM=…]), SCHOTTKY ([VF=…]), CUSTOM (VF=<değer> [IFM=…]) ya da "
+            "PHOTO ([LIGHT=ON|OFF]) olmalı.")
+    return None
 
 
 def has_diodes(circuit: ParsedCircuit) -> bool:

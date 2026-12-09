@@ -51,7 +51,7 @@ _ALLOWED_ELEMENTS = _TIME_SOURCES + (
     ElementType.DIODE,
 )
 _CLAMPER_ALLOWED_ELEMENTS = _ALLOWED_ELEMENTS + (ElementType.CAPACITOR,)
-_CLAMPER_DIODE_MODELS = ("IDEAL", "SI", "GE")
+_CLAMPER_DIODE_MODELS = ("IDEAL", "SI", "GE", "LED", "IRLED", "SCHOTTKY", "CUSTOM")
 
 
 def _sig_round(x: float, digits: int = 8) -> float:
@@ -200,7 +200,7 @@ def _detect_clamper(
     if model not in _CLAMPER_DIODE_MODELS:
         return None, (
             f"kondansatörlü devrede zener diyot ({diode.id}) var; kenetleme devresinde "
-            "yalnızca normal diyot (ideal, Si veya Ge) desteklenir"
+            "yalnızca sabit eşikli diyot (ideal, Si, Ge, LED, IR LED, Schottky veya özel diyot) desteklenir"
         )
 
     time_srcs = [e for e in parsed.elements if e.element_type in _TIME_SOURCES]
@@ -399,6 +399,8 @@ def detect_waveform_circuit(
     diodes = [e for e in parsed.elements if e.element_type in DIODE_TYPES]
     if not diodes:
         return None, WAVEFORM_NO_DIODE_REASON
+    if any(d.params.get("model") == "PHOTO" for d in diodes):
+        return None, "Foto diyot şimdilik yalnızca DC devrelerde çözülür."
 
     # Kondansatörlü devreler yalnızca kitap kenetleme (clamper) kapısından geçer;
     # kondansatörsüz devreler Faz 4c-1 davranışını birebir korur.
@@ -666,7 +668,11 @@ def _recognize_rectifier(
     if len(models) != 1:
         return None, True, None
     model = next(iter(models))
-    if model not in ("IDEAL", "SI", "GE"):
+    if model not in _CLAMPER_DIODE_MODELS:
+        return None, True, None
+    # Aynı modelde farklı VF verilmiş olabilir (ör. kırmızı/mavi LED veya iki özel diyot)
+    vts = {round(float(d.params["v_t"]), 9) for d in setup.diodes}
+    if len(vts) != 1:
         return None, True, None
 
     v_t = float(setup.diodes[0].params["v_t"])
@@ -873,7 +879,11 @@ def _numeric_peak_results(
     res.diodes = [
         DiodeResult(
             id=d.id, model=d.params["model"], v_t=d.params["v_t"],
-            vz=d.params.get("v_z"), izm=d.params.get("i_zm"),
+            vz=d.params.get("v_z") if d.params["model"] == "ZENER" else None,
+            izm=d.params.get("i_zm"),
+            color=d.params.get("color"),
+            i_fm=d.params.get("i_fm"),
+            light=d.params.get("light"),
             state=peak.states[d.id],
             v_ak=sig_round(peak.volts.get(d.node_positive, 0.0) - peak.volts.get(d.node_negative, 0.0)),
             i=sig_round(abs(peak.diode_currents[d.id]) if peak.states[d.id] == "ZENER"
@@ -1135,6 +1145,9 @@ def _solve_clamper(
             v_t=cl.v_t,
             vz=None,
             izm=None,
+            color=cl.diode.params.get("color"),
+            i_fm=cl.diode.params.get("i_fm"),
+            light=cl.diode.params.get("light"),
             state="ON",
             v_ak=sig_round(v_ak_snap),
             i=0.0,
@@ -1199,7 +1212,7 @@ def solve_waveform(
             if results.explanation:
                 results.explanation.insert(0, fallback_section(reason))
             return results, steps, errors
-        return _unsolvable(f"Dalga Şekli uygulanamadı: {reason}.")
+        return _unsolvable(f"Dalga Şekli uygulanamadı: {reason.rstrip('.')}.")
 
     if setup.clamper is not None:
         return _solve_clamper(parsed, setup, target_probes)

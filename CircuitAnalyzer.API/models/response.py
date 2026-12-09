@@ -711,21 +711,29 @@ class DiodeResult(BaseModel):
     + ucu katotta V_Z kaynağı, yalıtımda (OFF) açık devre konur.
     """
     id: str = Field(..., description="Diyot kimliği (ör: D1)")
-    model: Literal["IDEAL", "SI", "GE", "ZENER"] = Field(..., description="Diyot modeli")
-    v_t: float = Field(..., description="Doğru polarma eşik gerilimi V_T / V_F (V): ideal 0, Si/Zener 0,7, Ge 0,3")
+    model: Literal["IDEAL", "SI", "GE", "ZENER", "LED", "IRLED", "SCHOTTKY", "CUSTOM", "PHOTO"] = Field(
+        ..., description="Diyot modeli")
+    v_t: float = Field(
+        ..., description="Doğru polarma eşik gerilimi V_T / V_F (V): ideal 0, Si/Zener/foto 0,7, Ge/Schottky 0,3, LED renge göre")
     vz: Optional[float] = Field(
-        default=None, description="Zener kırılma gerilimi V_Z (V); normal diyotlarda null")
+        default=None, description="Zener kırılma gerilimi V_Z (V); zener dışı diyotlarda null")
     izm: Optional[float] = Field(
-        default=None, description="En büyük zener akımı I_ZM (A); belirtilmediyse veya normal diyotlarda null")
+        default=None, description="En büyük zener akımı I_ZM (A); belirtilmediyse veya zener dışı diyotlarda null")
+    color: Optional[str] = Field(
+        default=None, description="LED rengi (RED, YELLOW, ORANGE, GREEN, BLUE); LED dışı diyotlarda null")
+    i_fm: Optional[float] = Field(
+        default=None, description="En büyük ileri akım I_FM (A); LED, IR LED veya özel diyot için belirtildiyse dolu, yoksa null")
+    light: Optional[bool] = Field(
+        default=None, description="Foto diyot ışık durumu (True: aydınlık, False: karanlık); diğer diyotlarda null")
     state: Literal["ON", "ZENER", "OFF"] = Field(
-        ..., description="ON: doğru iletimde, ZENER: ters iletimde (zener bölgesi), OFF: yalıtımda")
+        ..., description="ON: doğru iletimde, ZENER: ters iletimde (zener bölgesi / aydınlık foto diyot), OFF: yalıtımda")
     v_ak: Optional[float] = Field(
         default=None,
         description="Anot–katot gerilimi V_AK = V_A − V_K (V; zener bölgesinde ≈ −V_Z); bir ucu boştaysa null")
     i: float = Field(
         ...,
         description=("Diyot akımı (A): ON durumunda anot → katot (I_AK ≥ 0), ZENER durumunda "
-                     "katot → anot yönünde POZİTİF zener akımı (I_Z = I_KA ≥ 0), OFF durumunda 0"))
+                     "katot → anot yönünde POZİTİF ters iletim akımı (I_KA ≥ 0), OFF durumunda 0"))
 
 
 class ZenerRangeStep(BaseModel):

@@ -68,6 +68,9 @@ namespace CircuitAnalyzer.WPF.Services
             DcZenerVoltageRegulator,
             AcHalfWaveRectifierSi,
             AcClamperSiSquare,
+            DcRedLedWithResistor,
+            DcPhotodiodeLightSwitch,
+            AcVaricapResonance,
         };
 
         // ═══════════════════════════════════════════════════════
@@ -491,6 +494,83 @@ namespace CircuitAnalyzer.WPF.Services
             c.Connect(src.Pins[1], gnd.Pins[0]);
             c.Connect(d1.Pins[0], gnd.Pins[0]);
             c.Connect(r1.Pins[1], gnd.Pins[0]);
+            return c;
+        }
+
+        /// <summary>
+        /// Kırmızı LED ve ön direnç: V1 = 5 V → R1 = 220 Ω → D1 (kırmızı LED, V_F = 1,8 V, I_FM = 15 mA) → GND.
+        /// I = (5 − 1,8) / 220 ≈ 14,55 mA (I_FM sınırının altında, LED yanar).
+        /// </summary>
+        public static ExampleCircuit DcRedLedWithResistor() => LayoutSeriesShunt(
+            new ExampleCircuit
+            {
+                Name = "LED: kırmızı LED ve ön direnç",
+                Description = "5 V DC kaynak, 220 Ω ön direnç ve kırmızı LED (V_F = 1,8 V, I_FM = 15 mA). I ≈ 14,5 mA.",
+                SuggestedAnalysisType = AnalysisTypes.Nodal,
+            },
+            new VoltageSource { Value = 5 }, "V1",
+            new Resistor { Value = 220 }, "R1",
+            new Diode(DiodeModel.Led), "D1");
+
+        /// <summary>
+        /// Foto diyot anahtarı: V1 = 9 V → R1 = 1 kΩ → ters bağlı aydınlık foto diyot (katot dirençte, anot GND'de).
+        /// Aydınlıkta ters kısa devre (I = 9 mA); ışığı kapatınca yalıtımda (I = 0 A).
+        /// </summary>
+        public static ExampleCircuit DcPhotodiodeLightSwitch()
+        {
+            var c = new ExampleCircuit
+            {
+                Name = "Foto diyot: ışıkla çalışan anahtar",
+                Description = "9 V DC kaynak, 1 kΩ direnç ve ters bağlı aydınlık foto diyot (I = 9 mA). Işığı kapatıp sonucu karşılaştırın.",
+                SuggestedAnalysisType = AnalysisTypes.Nodal,
+            };
+
+            var v1 = c.Add(new VoltageSource { Value = 9 }, "V1", 100, 200, 90);
+            var r1 = c.Add(new Resistor { Value = 1000 }, "R1", 200, 100);
+            // 270° döndürme: Pins[1] (Katot) üstte dirençte, Pins[0] (Anot) altta GND'de (ters polarma)
+            var d1 = c.Add(new Diode(DiodeModel.Photo) { PhotoLit = true }, "D1", 300, 200, 270);
+            var gnd = c.Add(new GroundElement(), "GND1", 220, 300);
+
+            c.Connect(r1.Pins[0], v1.Pins[0]);
+            c.Connect(r1.Pins[1], d1.Pins[1]);
+            c.Connect(v1.Pins[1], gnd.Pins[0]);
+            c.Connect(d1.Pins[0], gnd.Pins[0]);
+            return c;
+        }
+
+        /// <summary>
+        /// Varikap istasyon ayarı (rezonans): AC kaynak → R1 = 10 kΩ → [L1 = 100 µH ∥ C1 = 100 pF (varikap)] → GND.
+        /// Rezonans frekansı f₀ = 1 / (2π√(L·C)) ≈ 1,59 MHz.
+        /// </summary>
+        public static ExampleCircuit AcVaricapResonance()
+        {
+            var c = new ExampleCircuit
+            {
+                Name = "Varikap: istasyon ayarı (rezonans)",
+                Description = "AC kaynak → R1 = 10 kΩ → L1 = 100 µH ∥ C1 = 100 pF (varikap). Rezonans frekansı f₀ ≈ 1,59 MHz.",
+                SuggestedAnalysisType = AnalysisTypes.Resonance,
+            };
+
+            var vac = c.Add(new AcVoltageSource
+            {
+                Amplitude = 1,
+                Frequency = 1_590_000,
+                Phase = 0,
+                InputMode = AcInputMode.Physical,
+                ValueKind = AcValueKind.Rms,
+            }, "VAC1", 100, 200, 90);
+            var r1 = c.Add(new Resistor { Value = 10_000 }, "R1", 200, 100);
+            var l1 = c.Add(new Inductor { Value = 100e-6 }, "L1", 320, 200, 90);
+            // 270° döndürme: ters polarma yönü (Katot üstte, Anot GND'de)
+            var c1 = c.Add(new Varicap { Capacitance = 100e-12 }, "C1", 460, 200, 270);
+            var gnd = c.Add(new GroundElement(), "GND1", 300, 320);
+
+            c.Connect(r1.Pins[0], vac.Pins[0]);
+            c.Connect(r1.Pins[1], l1.Pins[0]);
+            c.Connect(l1.Pins[0], c1.Pins[1]);
+            c.Connect(vac.Pins[1], gnd.Pins[0]);
+            c.Connect(l1.Pins[1], gnd.Pins[0]);
+            c.Connect(c1.Pins[0], gnd.Pins[0]);
             return c;
         }
     }

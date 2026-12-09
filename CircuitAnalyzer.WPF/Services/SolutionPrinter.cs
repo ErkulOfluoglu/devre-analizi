@@ -733,7 +733,7 @@ namespace CircuitAnalyzer.WPF.Services
                         {
                             var pSub = TableHeading("Diyotlar", tableGroups.Count == 0 ? 4 : 8);
 
-                            var tblDiodes = CreateTable(doc, new[] { "Diyot", "Durum", "V_AK", "Akım" }, new[] { 120.0, 110.0, 110.0, 110.0 });
+                            var tblDiodes = CreateTable(doc, new[] { "Diyot", "Durum", "V_AK", "Akım" }, new[] { 180.0, 140.0, 95.0, 95.0 });
                             var rg = tblDiodes.RowGroups[0];
                             foreach (var (name, state, vAk, current) in diodeRows)
                             {
