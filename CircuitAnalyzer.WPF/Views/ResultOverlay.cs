@@ -259,10 +259,13 @@ namespace CircuitAnalyzer.WPF.Views
 
                     var diodeRes = response.DiodeResults?.FirstOrDefault(d => string.Equals(d.Id, diode.Id, StringComparison.OrdinalIgnoreCase));
                     string rawState = diodeRes?.State?.Trim().ToUpperInvariant() ?? string.Empty;
-                    string? stateText = string.IsNullOrEmpty(rawState)
-                        ? null
-                        : AnalysisPanel.FormatDiodeState(diodeRes?.Model ?? diode.NetlistModel, rawState);
-                    bool isConducting = rawState is "ON" or "ZENER";
+                    bool isTunnel = diode.Model == DiodeModel.Tunnel
+                        || string.Equals(diodeRes?.Model?.Trim(), "TUNNEL", StringComparison.OrdinalIgnoreCase)
+                        || rawState == "TUNNEL";
+                    string? stateText = diodeRes != null && (isTunnel || !string.IsNullOrEmpty(rawState))
+                        ? AnalysisPanel.FormatDiodeState(diodeRes)
+                        : (string.IsNullOrEmpty(rawState) ? null : AnalysisPanel.FormatDiodeState(diode.NetlistModel, rawState));
+                    bool isConducting = rawState is "ON" or "ZENER" || isTunnel;
 
                     if (diode.Model == DiodeModel.Led && rawState == "ON" && diodeRes != null)
                     {
@@ -272,7 +275,7 @@ namespace CircuitAnalyzer.WPF.Views
 
                     if (currentText != null || stateText != null)
                         AddDiodeLabel(DiodeLabelAnchor(diode), currentText, stateText, isConducting,
-                            stacked: Math.Abs(diode.Rotation % 180 - 90) < 1);
+                            stacked: isTunnel || Math.Abs(diode.Rotation % 180 - 90) < 1);
                     continue;
                 }
 

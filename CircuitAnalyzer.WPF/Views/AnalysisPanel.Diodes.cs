@@ -19,8 +19,22 @@ public partial class AnalysisPanel
         "SCHOTTKY" => "Schottky",
         "CUSTOM"   => "özel",
         "PHOTO"    => "foto diyot",
+        "TUNNEL"   => "tünel diyot",
         var m when !string.IsNullOrEmpty(m) => model!.Trim(),
         _ => "Si",
+    };
+
+    /// <summary>Tünel diyot çalışma bölgesi adı (ders notlarındaki bölgeler).</summary>
+    internal static string FormatTunnelRegion(string? region) => (region ?? "").Trim().ToUpperInvariant() switch
+    {
+        "REVERSE"   => "ters yönde (tünel iletimi)",
+        "TUNNEL"    => "tünel bölgesi",
+        "PEAK"      => "tepe noktası",
+        "NEGATIVE"  => "negatif direnç bölgesi",
+        "VALLEY"    => "çukur noktası",
+        "DIFFUSION" => "klasik diyot bölgesi",
+        var r when !string.IsNullOrEmpty(r) => region!.Trim(),
+        _ => "tünel bölgesi",
     };
 
     /// <summary>
@@ -55,7 +69,7 @@ public partial class AnalysisPanel
         _ => state?.Trim() ?? "",
     };
 
-    /// <summary>Modele özgü durum yazısı (LED yanıyor/sönük, IR görünmez ışık, foto diyot aydınlık).</summary>
+    /// <summary>Modele özgü durum yazısı (LED yanıyor/sönük, IR görünmez ışık, foto diyot aydınlık, tünel diyot bölgesi).</summary>
     internal static string FormatDiodeState(string? model, string? state)
     {
         string m = (model ?? "").Trim().ToUpperInvariant();
@@ -67,8 +81,20 @@ public partial class AnalysisPanel
             ("IRLED", "ON")    => "iletimde (görünmez ışık)",
             ("PHOTO", "ZENER") => "aydınlık: ters iletimde",
             ("PHOTO", "OFF")   => "yalıtımda",
+            ("TUNNEL", _)      => FormatTunnelRegion(null),
+            (_, "TUNNEL")      => FormatTunnelRegion(null),
             _                  => FormatDiodeState(state),
         };
+    }
+
+    /// <summary>Diyot sonucu DTO'su için durum/bölge yazısı (tünel diyotta bölge adını kullanır).</summary>
+    internal static string FormatDiodeState(DiodeResultDto diode)
+    {
+        string m = (diode.Model ?? "").Trim().ToUpperInvariant();
+        string s = (diode.State ?? "").Trim().ToUpperInvariant();
+        if (m == "TUNNEL" || s == "TUNNEL")
+            return FormatTunnelRegion(diode.Region);
+        return FormatDiodeState(diode.Model, diode.State);
     }
 
     internal static string FormatDiodeLine(DiodeResultDto diode)
@@ -77,7 +103,7 @@ public partial class AnalysisPanel
         string model = isZener && diode.Vz.HasValue
             ? $"Zener, V_Z = {FormatDiodeVoltage(diode.Vz.Value)}"
             : FormatDiodeModel(diode);
-        string state = FormatDiodeState(diode.Model, diode.State);
+        string state = FormatDiodeState(diode);
         string vAk = FormatDiodeVoltage(diode.VAk);
         string current = EngFormat.Format(diode.I, "A");
         string currentSymbol = isZener ? "I_Z" : "I";

@@ -349,7 +349,13 @@ def _element_currents_section(ctx: _Ctx, ma: MeshAnalysis, signs, elements) -> _
             s.math(f"I_{eid} = {ctx.val(ib, 'A')} ({kind}, {_flow_text(p, n)} kaynak içinden)")
             continue
         if e.params.get("diode_of"):
-            if e.params.get("zener_state") == "ZENER":
+            if e.params.get("model") == "TUNNEL":
+                from solver.tunnel import TUNNEL_REGION_LABELS
+                reg_txt = TUNNEL_REGION_LABELS.get(e.params.get("tunnel_region", ""), "")
+                tail = f", {reg_txt}" if reg_txt else ""
+                s.math(f"I_{eid} = {_combo(sg_map, paren_multi=False)} = {ctx.val(ib, 'A')}  "
+                       f"(tünel diyot{tail}; anot → katot, {_flow_text(p, n)})")
+            elif e.params.get("zener_state") == "ZENER":
                 if e.params.get("model") == "PHOTO":
                     s.math(f"I_{eid} = {_combo(sg_map, paren_multi=False)} = {ctx.val(ib, 'A')}  "
                            f"(aydınlık foto diyot, ters iletimde; katot → anot, {_flow_text(p, n)})")

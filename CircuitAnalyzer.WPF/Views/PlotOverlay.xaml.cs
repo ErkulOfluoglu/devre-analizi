@@ -74,6 +74,16 @@ namespace CircuitAnalyzer.WPF.Views
             ShowContent(plotView, "Dalga Şekli Grafiği", animate);
         }
 
+        public void Show(LoadLineDto data, bool animate = true)
+        {
+            var plotView = new LoadLinePlotView
+            {
+                IsEnlarged = true
+            };
+            plotView.LoadData(data);
+            ShowContent(plotView, "Yük Doğrusu ve Çalışma Noktası", animate);
+        }
+
         private void ShowContent(UIElement content, string title, bool animate)
         {
             TxtOverlayTitle.Text = title;

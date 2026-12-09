@@ -39,7 +39,10 @@ namespace CircuitAnalyzer.WPF.Models
         Custom,
 
         /// <summary>Foto diyot (ışığa duyarlı ideal ders modeli).</summary>
-        Photo
+        Photo,
+
+        /// <summary>Tünel diyot (negatif direnç bölgeli karakteristik).</summary>
+        Tunnel
     }
 
     /// <summary>LED rengi (ders notlarındaki standart eşik gerilimi ve maks. akım tablosu).</summary>
@@ -158,8 +161,30 @@ namespace CircuitAnalyzer.WPF.Models
         /// <summary>İsteğe bağlı maksimum ileri akım I_FM (amper; LED'de tablodan, diğerlerinde null).</summary>
         public double? ForwardMaxCurrent { get; set; }
 
+        /// <summary>Tünel diyot örnek varsayılanları (ders notlarında sayı verilmediği için tipik değerler).</summary>
+        public const double DefaultTunnelPeakCurrent = 0.01;
+        public const double DefaultTunnelPeakVoltage = 0.1;
+        public const double DefaultTunnelValleyCurrent = 0.001;
+        public const double DefaultTunnelValleyVoltage = 0.4;
+        public const double DefaultTunnelForwardVoltage = 0.6;
+
         /// <summary>Foto diyotta ışık var mı (true = aydınlık, ters yönde kısa devre).</summary>
         public bool PhotoLit { get; set; }
+
+        /// <summary>Tünel diyot tepe akımı I_P (amper, varsayılan 10 mA).</summary>
+        public double PeakCurrent { get; set; } = DefaultTunnelPeakCurrent;
+
+        /// <summary>Tünel diyot tepe gerilimi V_P (volt, varsayılan 0,1 V).</summary>
+        public double PeakVoltage { get; set; } = DefaultTunnelPeakVoltage;
+
+        /// <summary>Tünel diyot çukur akımı I_V (amper, varsayılan 1 mA).</summary>
+        public double ValleyCurrent { get; set; } = DefaultTunnelValleyCurrent;
+
+        /// <summary>Tünel diyot çukur gerilimi V_V (volt, varsayılan 0,4 V).</summary>
+        public double ValleyVoltage { get; set; } = DefaultTunnelValleyVoltage;
+
+        /// <summary>Tünel diyot ileri gerilimi V_F: akımın yeniden I_P'ye ulaştığı nokta (volt, varsayılan 0,6 V).</summary>
+        public double TunnelForwardVoltage { get; set; } = DefaultTunnelForwardVoltage;
 
         /// <summary>Ekranda gövde üstünde gösterilen model etiketi (Ideal için boş).</summary>
         public string ModelLabel => Model switch
@@ -173,6 +198,7 @@ namespace CircuitAnalyzer.WPF.Models
             DiodeModel.Custom   => $"Vt={TurkishNumber.Format(ForwardVoltage, "0.###")}V",
             // "☀" simgesi arayüz yazı tipinde boş halka gibi çiziliyordu; ışık durumu düz yazıyla gösterilir
             DiodeModel.Photo    => PhotoLit ? "Foto (ışık)" : "Foto",
+            DiodeModel.Tunnel   => "Tünel",
             _                   => string.Empty
         };
 
@@ -187,6 +213,7 @@ namespace CircuitAnalyzer.WPF.Models
             DiodeModel.Schottky => "SCHOTTKY",
             DiodeModel.Custom   => "CUSTOM",
             DiodeModel.Photo    => "PHOTO",
+            DiodeModel.Tunnel   => "TUNNEL",
             _                   => "SI"
         };
 
@@ -295,6 +322,24 @@ namespace CircuitAnalyzer.WPF.Models
                         new Point(TriangleRight, centerY + HalfBodyHeight),
                         new Point(TriangleRight - 4, centerY + HalfBodyHeight),
                         new Point(TriangleRight - 4, centerY + HalfBodyHeight - 3)
+                    },
+                    StrokeThickness = 2.2,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round
+                };
+            }
+            else if (Model == DiodeModel.Tunnel)
+            {
+                // Katot çubuğunun iki ucu anot yönüne dik kıvrılır (köşeli parantez: standart tünel diyot simgesi)
+                cathodeBar = new Polyline
+                {
+                    Points = new PointCollection
+                    {
+                        new Point(TriangleRight - 4, centerY - HalfBodyHeight),
+                        new Point(TriangleRight, centerY - HalfBodyHeight),
+                        new Point(TriangleRight, centerY + HalfBodyHeight),
+                        new Point(TriangleRight - 4, centerY + HalfBodyHeight)
                     },
                     StrokeThickness = 2.2,
                     StrokeLineJoin = PenLineJoin.Round,
@@ -466,6 +511,15 @@ namespace CircuitAnalyzer.WPF.Models
                 {
                     string light = PhotoLit ? "ON" : "OFF";
                     return $"{Id} {nodeAnode} {nodeCathode} PHOTO LIGHT={light}";
+                }
+                case DiodeModel.Tunnel:
+                {
+                    string ip = PeakCurrent.ToString("G", CultureInfo.InvariantCulture);
+                    string vp = PeakVoltage.ToString("G", CultureInfo.InvariantCulture);
+                    string iv = ValleyCurrent.ToString("G", CultureInfo.InvariantCulture);
+                    string vv = ValleyVoltage.ToString("G", CultureInfo.InvariantCulture);
+                    string vf = TunnelForwardVoltage.ToString("G", CultureInfo.InvariantCulture);
+                    return $"{Id} {nodeAnode} {nodeCathode} TUNNEL IP={ip} VP={vp} IV={iv} VV={vv} VF={vf}";
                 }
                 default:
                     return $"{Id} {nodeAnode} {nodeCathode} {NetlistModel}";

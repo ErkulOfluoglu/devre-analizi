@@ -269,6 +269,7 @@ namespace CircuitAnalyzer.WPF.Services
         [JsonPropertyName("diodes")] public List<DiodeResultDto>? Diodes { get; set; }
         [JsonPropertyName("zener_range")] public ZenerRangeDto? ZenerRange { get; set; }
         [JsonPropertyName("waveform")] public WaveformResultDto? Waveform { get; set; }
+        [JsonPropertyName("load_line")] public LoadLineDto? LoadLine { get; set; }
     }
 
     // ═══════════════════════════════════════════════════════
@@ -689,9 +690,49 @@ namespace CircuitAnalyzer.WPF.Services
         [JsonPropertyName("color")] public string? Color { get; set; }
         [JsonPropertyName("i_fm")] public double? IFm { get; set; }
         [JsonPropertyName("light")] public bool? Light { get; set; }
+        [JsonPropertyName("region")] public string? Region { get; set; }
+        [JsonPropertyName("ip")] public double? Ip { get; set; }
+        [JsonPropertyName("vp")] public double? Vp { get; set; }
+        [JsonPropertyName("iv")] public double? Iv { get; set; }
+        [JsonPropertyName("vv")] public double? Vv { get; set; }
+        [JsonPropertyName("vf")] public double? Vf { get; set; }
         [JsonPropertyName("state")] public string State { get; set; } = "";
         [JsonPropertyName("v_ak")] public double VAk { get; set; }
         [JsonPropertyName("i")] public double I { get; set; }
+    }
+
+    public sealed class LoadLineCoordDto
+    {
+        [JsonPropertyName("v")] public double V { get; set; }
+        [JsonPropertyName("i")] public double I { get; set; }
+    }
+
+    public sealed class LoadLinePointDto
+    {
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("v")] public double V { get; set; }
+        [JsonPropertyName("i")] public double I { get; set; }
+        [JsonPropertyName("region")] public string Region { get; set; } = "";
+        /// <summary>true: kararlı, false: kararsız, null: sınırda / belirsiz.</summary>
+        [JsonPropertyName("stable")] public bool? Stable { get; set; }
+    }
+
+    public sealed class LoadLineDto
+    {
+        [JsonPropertyName("device_id")] public string DeviceId { get; set; } = "";
+        /// <summary>V_th ve R_th birlikte null ise eleman akım kaynağıyla sürülür (yatay yük doğrusu I = i_sc).</summary>
+        [JsonPropertyName("v_th")] public double? VTh { get; set; }
+        [JsonPropertyName("r_th")] public double? RTh { get; set; }
+        [JsonPropertyName("i_sc")] public double ISc { get; set; }
+        [JsonPropertyName("curve")] public List<LoadLineCoordDto> Curve { get; set; } = new();
+        [JsonPropertyName("v_min")] public double VMin { get; set; }
+        [JsonPropertyName("v_max")] public double VMax { get; set; }
+        [JsonPropertyName("i_min")] public double IMin { get; set; }
+        [JsonPropertyName("i_max")] public double IMax { get; set; }
+        [JsonPropertyName("peak")] public LoadLineCoordDto? Peak { get; set; }
+        [JsonPropertyName("valley")] public LoadLineCoordDto? Valley { get; set; }
+        [JsonPropertyName("points")] public List<LoadLinePointDto> Points { get; set; } = new();
+        [JsonPropertyName("chosen")] public int Chosen { get; set; }
     }
 
     public sealed class ZenerRangeStepDto
@@ -853,6 +894,7 @@ namespace CircuitAnalyzer.WPF.Services
         [JsonPropertyName("diodes")] public List<DiodeResultDto>? Diodes { get; set; }
         [JsonPropertyName("zener_range")] public ZenerRangeDto? ZenerRange { get; set; }
         [JsonPropertyName("waveform")] public WaveformResultDto? Waveform { get; set; }
+        [JsonPropertyName("load_line")] public LoadLineDto? LoadLine { get; set; }
 
         [JsonIgnore] public TransformerResultDto? TransformerResult => Transformer ?? Results?.Transformer;
         [JsonIgnore] public ThreePhaseResultDto? ThreePhaseResult => ThreePhase ?? Results?.ThreePhase;
@@ -860,6 +902,7 @@ namespace CircuitAnalyzer.WPF.Services
         [JsonIgnore] public List<DiodeResultDto>? DiodeResults => Diodes ?? Results?.Diodes;
         [JsonIgnore] public ZenerRangeDto? ZenerRangeResult => ZenerRange ?? Results?.ZenerRange;
         [JsonIgnore] public WaveformResultDto? WaveformResult => Waveform ?? Results?.Waveform;
+        [JsonIgnore] public LoadLineDto? LoadLineResult => LoadLine ?? Results?.LoadLine;
     }
 
     public sealed class HealthDto

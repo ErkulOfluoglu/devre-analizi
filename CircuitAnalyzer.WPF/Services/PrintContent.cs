@@ -13,6 +13,7 @@ namespace CircuitAnalyzer.WPF.Services
         ResonanceCurve,
         ZenerRangePlot,
         WaveformPlot,
+        LoadLinePlot,
     }
 
     internal sealed record PrintFigure(PrintFigureKind Kind, string Caption);
@@ -123,7 +124,7 @@ namespace CircuitAnalyzer.WPF.Services
                         : AnalysisPanel.FormatDiodeModel(d);
                     return (
                         $"{d.Id} ({modelText})",
-                        AnalysisPanel.FormatDiodeState(d.Model, d.State),
+                        AnalysisPanel.FormatDiodeState(d),
                         AnalysisPanel.FormatDiodeVoltage(d.VAk),
                         UnicodeMinus(EngFormat.Format(d.I, "A")));
                 })
@@ -289,6 +290,9 @@ namespace CircuitAnalyzer.WPF.Services
             if (response.WaveformResult is { T.Count: > 0, VOut.Count: > 0 } wf)
                 list.Add(new PrintFigure(PrintFigureKind.WaveformPlot, WaveformCaption(wf)));
 
+            if (response.LoadLineResult is { Curve.Count: > 0 } ll)
+                list.Add(new PrintFigure(PrintFigureKind.LoadLinePlot, LoadLineCaption(ll)));
+
             return list;
         }
 
@@ -349,6 +353,12 @@ namespace CircuitAnalyzer.WPF.Services
                 $"{AnalysisPanel.FormatWaveformExtrema(data)} · {AnalysisPanel.FormatWaveformDcNumeric(data)}.");
         }
 
+        public static string LoadLineCaption(LoadLineDto data)
+        {
+            string summary = LoadLinePlotView.FormatSubtitle(data);
+            return UnicodeMinus($"Yük doğrusu ve çalışma noktası: {summary}.");
+        }
+
         /// <summary>
         /// Şeklin anlatımda gireceği yer: konusunu anlatan bölümün hemen ardı. Dönüş, ardına
         /// girilecek bölümün sırası; uygun bölüm yoksa −1 (şekil "Sonuçlar"ın hemen önüne girer).
@@ -363,6 +373,7 @@ namespace CircuitAnalyzer.WPF.Services
                 PrintFigureKind.PowerTriangle => new[] { "Güç Üçgeni", "Güç" },
                 PrintFigureKind.ZenerRangePlot => new[] { "Sağlama", "Çalışma Aralığı" },
                 PrintFigureKind.WaveformPlot => new[] { "Dalga Şekli", "Çıkış Dalga Şekli", "Ortalama Değer", "Kenetleme" },
+                PrintFigureKind.LoadLinePlot => new[] { "Yük Doğrusu", "Çalışma Noktası" },
                 _ => Array.Empty<string>()
             };
             foreach (string anchor in anchors)

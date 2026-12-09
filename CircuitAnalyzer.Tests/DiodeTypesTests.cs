@@ -292,12 +292,12 @@ public class DiodeTypesTests
         {
             var win = new MainWindow();
             var buttons = win.DrawerSemiconductor.Children.OfType<Button>().ToList();
-            Assert.Equal(6, buttons.Count);
+            Assert.Equal(7, buttons.Count);
 
             var labels = buttons
                 .Select(b => ((StackPanel)b.Content).Children.OfType<TextBlock>().Single().Text)
                 .ToList();
-            Assert.Equal(new[] { "Diyot", "Zener", "LED", "Schottky", "Foto diyot", "Varikap" }, labels);
+            Assert.Equal(new[] { "Diyot", "Zener", "LED", "Schottky", "Foto diyot", "Tünel diyot", "Varikap" }, labels);
 
             // Tüm yeni ikonlar Icons.xaml içinde tanımlı olmalı
             var icons = new ResourceDictionary
@@ -307,6 +307,7 @@ public class DiodeTypesTests
             Assert.IsAssignableFrom<Geometry>(icons["Icon.Led"]);
             Assert.IsAssignableFrom<Geometry>(icons["Icon.Schottky"]);
             Assert.IsAssignableFrom<Geometry>(icons["Icon.Photodiode"]);
+            Assert.IsAssignableFrom<Geometry>(icons["Icon.Tunnel"]);
             Assert.IsAssignableFrom<Geometry>(icons["Icon.Varicap"]);
         });
     }
@@ -368,7 +369,7 @@ public class DiodeTypesTests
             var editor = new ElementEditorWindow(led);
             var combos = editor.PropertiesPanel.Children.OfType<ComboBox>().ToList();
             var modelCombo = Assert.Single(combos);
-            Assert.Equal(9, modelCombo.Items.Count);
+            Assert.Equal(10, modelCombo.Items.Count);
             Assert.Equal(4, modelCombo.SelectedIndex);
 
             var ledPanel = editor.PropertiesPanel.Children.OfType<StackPanel>().ElementAt(1);
@@ -393,7 +394,8 @@ public class DiodeTypesTests
             // Foto diyot onay kutusu
             var photo = new Diode(DiodeModel.Photo) { Id = "D2", PhotoLit = false };
             var photoEditor = new ElementEditorWindow(photo);
-            var photoPanel = photoEditor.PropertiesPanel.Children.OfType<StackPanel>().Last();
+            var photoPanel = photoEditor.PropertiesPanel.Children.OfType<StackPanel>()
+                .Single(p => p.Children.OfType<CheckBox>().Any());
             var chk = photoPanel.Children.OfType<CheckBox>().Single();
             Assert.False(chk.IsChecked);
             chk.IsChecked = true;
@@ -674,10 +676,10 @@ public class DiodeTypesTests
     [Fact]
     public void ExampleCircuits_AppendsThreeNewExamplesAtEndWithExpectedNetlists()
     {
-        Assert.Equal(16, ExampleCircuits.All.Count);
-        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.DcRedLedWithResistor, ExampleCircuits.All[^3]);
-        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.DcPhotodiodeLightSwitch, ExampleCircuits.All[^2]);
-        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.AcVaricapResonance, ExampleCircuits.All[^1]);
+        Assert.Equal(18, ExampleCircuits.All.Count);
+        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.DcRedLedWithResistor, ExampleCircuits.All[13]);
+        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.DcPhotodiodeLightSwitch, ExampleCircuits.All[14]);
+        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.AcVaricapResonance, ExampleCircuits.All[15]);
 
         var ledEx = ExampleCircuits.DcRedLedWithResistor();
         Assert.Equal("LED: kırmızı LED ve ön direnç", ledEx.Name);

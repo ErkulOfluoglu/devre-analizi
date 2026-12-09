@@ -152,21 +152,29 @@ _NOTES_WAVEFORM = [
     "doğrultucuda V_DC = 0,636·(V_m − 2·V_T)'dir; iletim θ = arcsin(V_T/V_m) açısında başladığı için "
     "sayısal ortalama biraz daha düşüktür. Düğüm gerilimleri ve akım tablosu pozitif tepe anındaki değerlerdir.",
 ]
+_NOTES_TUNNEL = [
+    "Tünel diyot doğrusal olmayan bir elemandır; I–V karakteristiği tepe (V_P, I_P) ile çukur (V_V, I_V) "
+    "arasında negatif direnç bölgesi içerir ve ters polarmada da iletir. Çalışma noktası (V_Q, I_Q), "
+    "dış devrenin Thevenin eşdeğerinden çizilen yük doğrusu ile diyot eğrisinin kesişiminden bulunur; "
+    "tünel diyot için sabit bir eşik gerilimi kullanılmaz.",
+]
 
 
 def concept_notes(analysis_type: AnalysisType, is_dc: bool,
                   has_c: bool = False, has_l: bool = False, has_d: bool = False,
-                  has_z: bool = False) -> str:
+                  has_z: bool = False, has_tunnel: bool = False) -> str:
     """
     Yönteme uygun kısa ve doğru kavram notları (yalnız ilgili olanlar: bağlam kısa kalsın).
     has_c / has_l: devrede kondansatör / bobin var mı (seri RC ve RL notları yalnız kendi devresine).
-    has_d / has_z: devrede diyot / zener diyot var mı.
+    has_d / has_z / has_tunnel: devrede diyot / zener diyot / tünel diyot var mı.
     """
     notes = list(_NOTES_GENERAL)
     if has_d:
         notes += _NOTES_DIODE
     if has_z:
         notes += _NOTES_ZENER
+    if has_tunnel:
+        notes += _NOTES_TUNNEL
     if not is_dc:
         notes += _NOTES_AC
         if has_c and not has_l:
@@ -281,6 +289,22 @@ def describe_element(e: ParsedElement, value_basis: str = "PEAK") -> str:
         what = "t < 0'da açık, t = 0'da kapanır" if kind == "NO" else "t < 0'da kapalı, t = 0'da açılır"
         return f"{eid}: anahtar, {between}; {what}"
     if t == ElementType.DIODE:
+        if p.get("model") == "TUNNEL":
+            from solver.tunnel import TUNNEL_REGION_LABELS
+            spec = (f"I_P = {eng(p['ip'], 'A')}, V_P = {num(p['vp'])} V, "
+                    f"I_V = {eng(p['iv'], 'A')}, V_V = {num(p['vv'])} V, V_F = {num(p['vf'])} V")
+            state_txt = ""
+            if p.get("state") == "TUNNEL":
+                reg = TUNNEL_REGION_LABELS.get(p.get("region") or "", p.get("region") or "")
+                parts = []
+                if isinstance(p.get("v_ak"), (int, float)):
+                    parts.append(f"V_Q = {num(p['v_ak'])} V")
+                if isinstance(p.get("i"), (int, float)):
+                    parts.append(f"I_Q = {eng(p['i'], 'A')} anot → katot")
+                q_detail = ", ".join(parts)
+                state_txt = f"; program çözdü: çalışma noktası ({reg}" + (f", {q_detail})" if q_detail else ")")
+            return (f"{eid}: tünel diyot ({spec}); "
+                    f"anot {_node(e.node_positive)}, katot {_node(e.node_negative)}{state_txt}")
         if p.get("model") == "ZENER":
             vz_txt = f"V_Z = {num(p['v_z'])} V"
             izm_txt = f", I_ZM = {eng(p['i_zm'], 'A')}" if p.get("i_zm") is not None else ""
@@ -457,10 +481,14 @@ def build_messages(
     kinds = {e.element_type for e in parsed.elements}
     has_z = any(e.element_type == ElementType.DIODE and e.params.get("model") == "ZENER"
                 for e in parsed.elements)
-    has_d = ElementType.DIODE in kinds or any(e.params.get("varicap") for e in parsed.elements)
+    has_tunnel = any(e.element_type == ElementType.DIODE and e.params.get("model") == "TUNNEL"
+                     for e in parsed.elements)
+    has_d = (any(e.element_type == ElementType.DIODE and e.params.get("model") != "TUNNEL"
+                 for e in parsed.elements)
+             or any(e.params.get("varicap") for e in parsed.elements))
     notes = concept_notes(analysis_type, is_dc,
                           has_c=ElementType.CAPACITOR in kinds, has_l=ElementType.INDUCTOR in kinds,
-                          has_d=has_d, has_z=has_z)
+                          has_d=has_d, has_z=has_z, has_tunnel=has_tunnel)
     ctx = [_rules_for(basis), "", notes, "",
            circuit_text(parsed, is_dc, frequency), f"Yöntem: {method}", ""]
     if practice:
@@ -524,6 +552,12 @@ def known_values(parsed: ParsedCircuit, results: AnalysisResults, frequency: Opt
                 put(e.params.get("v_z"), "V")
                 put(e.params.get("v_t"), "V")
                 put(e.params.get("i_zm"), "A")
+            elif e.params.get("model") == "TUNNEL":
+                put(e.params.get("ip"), "A")
+                put(e.params.get("vp"), "V")
+                put(e.params.get("iv"), "A")
+                put(e.params.get("vv"), "V")
+                put(e.params.get("vf"), "V")
             elif e.params.get("i_fm") is not None:
                 put(e.params.get("i_fm"), "A")
     if frequency:
@@ -671,6 +705,18 @@ def known_values(parsed: ParsedCircuit, results: AnalysisResults, frequency: Opt
             put(cl.input_swing, "V")
             put(cl.output_swing, "V")
             put(cl.tau, "s")
+    ll = getattr(results, "load_line", None)
+    if ll is not None:
+        put(ll.v_th, "V")
+        put(ll.r_th, "Ω")
+        put(ll.i_sc, "A")
+        put(ll.peak.v, "V")
+        put(ll.peak.i, "A")
+        put(ll.valley.v, "V")
+        put(ll.valley.i, "A")
+        for pt in ll.points:
+            put(pt.v, "V")
+            put(pt.i, "A")
     return known_from(values, texts)
 
 

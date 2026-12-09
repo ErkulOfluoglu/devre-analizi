@@ -33,7 +33,7 @@ from models.request import (
 )
 from parser.netlist_parser import (
     ParsedCircuit, ElementType, to_lcapy_netlist, lcapy_sense_map,
-    has_diodes, has_waveform_sources, DEPENDENT_SOURCES, SWITCH_NOTE,
+    has_diodes, has_tunnel_diodes, has_waveform_sources, DEPENDENT_SOURCES, SWITCH_NOTE,
     circuit_at_time, has_switches, apply_value_basis, element_nodes,
     has_transformers, transformer_floating_ties,
 )
@@ -112,7 +112,7 @@ def solve_circuit(
     """
     if value_display is not None:
         parsed = apply_value_basis(parsed, value_display)
-    if has_waveform_sources(parsed) and not parsed.errors:
+    if has_waveform_sources(parsed) and not parsed.errors and not has_tunnel_diodes(parsed):
         # Kare/üçgen dalga kaynakları yalnızca WAVEFORM (Dalga Şekli) yöntemiyle geçerlidir
         from solver.waveform import WAVEFORM_NO_DIODE_REASON, WAVEFORM_ONLY_SOURCE_REASON
         if analysis_type != AnalysisType.WAVEFORM:
@@ -311,10 +311,16 @@ def _solve_core(
                 "yardımcı ölçüm kaynakları kullanıldı; bunlar sonuçlarda görünmez."
             )
         if any(e.params.get("diode_of") for e in parsed.elements):
-            model_note += (
-                "\nİletimdeki diyotlar çözücüde eşik gerilimi (V_T) değerinde bir gerilim kaynağıyla "
-                "modellendi; yalıtımdaki diyotlar açık devre olduğundan devreden çıkarıldı."
-            )
+            if any(e.params.get("model") == "TUNNEL" for e in parsed.elements):
+                model_note += (
+                    "\nTünel diyot çözücüde yük doğrusundan bulunan çalışma noktası gerilimi (V_Q) "
+                    "değerinde bir gerilim kaynağıyla modellendi."
+                )
+            else:
+                model_note += (
+                    "\nİletimdeki diyotlar çözücüde eşik gerilimi (V_T) değerinde bir gerilim kaynağıyla "
+                    "modellendi; yalıtımdaki diyotlar açık devre olduğundan devreden çıkarıldı."
+                )
         if trafo:
             model_note += (
                 "\nTransformatör çözücüde ideal transformatör ya da kuplajlı iki bobin olarak "

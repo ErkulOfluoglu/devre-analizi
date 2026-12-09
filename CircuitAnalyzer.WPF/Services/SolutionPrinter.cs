@@ -963,6 +963,7 @@ namespace CircuitAnalyzer.WPF.Services
         internal const double ResonancePlotHeight = 300;
         internal const double ZenerRangePlotHeight = 250;
         internal const double WaveformPlotHeight = 250;
+        internal const double LoadLinePlotHeight = 250;
 
         /// <summary>Grafik görüntüsünün çözünürlük katı: 600 DIP → 1800 px (~270 dpi kâğıtta).</summary>
         private const double PlotPixelScale = 3;
@@ -1082,6 +1083,17 @@ namespace CircuitAnalyzer.WPF.Services
                             Views.PlotMarkers.DataWidthPx(FigureWidth), Views.PlotMarkers.DataHeightPx(WaveformPlotHeight),
                             c => ScottColor(doc, c)),
                         FigureWidth, WaveformPlotHeight, 0);
+                }
+                case PrintFigureKind.LoadLinePlot:
+                {
+                    var data = response.LoadLineResult;
+                    if (data == null)
+                        return null;
+                    return PlotImage(doc, plot =>
+                        Views.LoadLinePlotView.BuildPlot(plot, data, "V_D (V)", "I_D (mA)", 1e3,
+                            Views.PlotMarkers.DataWidthPx(FigureWidth), Views.PlotMarkers.DataHeightPx(LoadLinePlotHeight),
+                            c => ScottColor(doc, c)),
+                        FigureWidth, LoadLinePlotHeight, 0);
                 }
                 case PrintFigureKind.PowerTriangle:
                 {

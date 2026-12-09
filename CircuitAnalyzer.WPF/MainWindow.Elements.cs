@@ -325,6 +325,16 @@ namespace CircuitAnalyzer.WPF
             BeginPlacement(photo, $"{photo.Id} (Foto diyot — karanlık) eklendi — Sürükle/Sağ-tık/Çift-tık");
         }
 
+        private void BtnAddTunnel_Click(object sender, RoutedEventArgs e)
+        {
+            var tunnel = new Diode(DiodeModel.Tunnel)
+            {
+                Id = $"D{_diodeCounter + 1}"
+            };
+
+            BeginPlacement(tunnel, $"{tunnel.Id} (Tünel diyot) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
         private void BtnAddVaricap_Click(object sender, RoutedEventArgs e)
         {
             var varicap = new Varicap

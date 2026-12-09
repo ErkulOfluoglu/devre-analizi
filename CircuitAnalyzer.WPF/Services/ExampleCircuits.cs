@@ -71,6 +71,8 @@ namespace CircuitAnalyzer.WPF.Services
             DcRedLedWithResistor,
             DcPhotodiodeLightSwitch,
             AcVaricapResonance,
+            DcTunnelDiodeThreePoints,
+            DcTunnelDiodeSinglePoint,
         };
 
         // ═══════════════════════════════════════════════════════
@@ -573,5 +575,35 @@ namespace CircuitAnalyzer.WPF.Services
             c.Connect(c1.Pins[0], gnd.Pins[0]);
             return c;
         }
+
+        /// <summary>
+        /// Tünel diyot (üç çalışma noktası): V1 = 1 V → R1 = 100 Ω → D1 (tünel diyot, örnek değerler) → GND.
+        /// Yük doğrusu eğriyi üç noktada keser: Q1 (kararlı, tünel), Q2 (kararsız, negatif direnç), Q3 (kararlı, klasik diyot).
+        /// </summary>
+        public static ExampleCircuit DcTunnelDiodeThreePoints() => LayoutSeriesShunt(
+            new ExampleCircuit
+            {
+                Name = "Tünel diyot: üç çalışma noktası (yük doğrusu)",
+                Description = "1 V DC kaynak, 100 Ω direnç ve tünel diyot (I_P = 10 mA, V_P = 0,1 V, I_V = 1 mA, V_V = 0,4 V, V_F = 0,6 V). Yük doğrusu eğriyi üç noktada keser.",
+                SuggestedAnalysisType = AnalysisTypes.Nodal,
+            },
+            new VoltageSource { Value = 1 }, "V1",
+            new Resistor { Value = 100 }, "R1",
+            new Diode(DiodeModel.Tunnel), "D1");
+
+        /// <summary>
+        /// Tünel diyot (tek çalışma noktası): V1 = 1 V → R1 = 50 Ω → D1 (tünel diyot, örnek değerler) → GND.
+        /// Yük doğrusu tepe noktasının üstünden geçer ve eğriyi yalnızca klasik diyot bölgesinde tek noktada keser.
+        /// </summary>
+        public static ExampleCircuit DcTunnelDiodeSinglePoint() => LayoutSeriesShunt(
+            new ExampleCircuit
+            {
+                Name = "Tünel diyot: tek çalışma noktası",
+                Description = "1 V DC kaynak, 50 Ω direnç ve tünel diyot (örnek değerler). Yük doğrusu eğriyi tek noktada keser.",
+                SuggestedAnalysisType = AnalysisTypes.Nodal,
+            },
+            new VoltageSource { Value = 1 }, "V1",
+            new Resistor { Value = 50 }, "R1",
+            new Diode(DiodeModel.Tunnel), "D1");
     }
 }

@@ -322,6 +322,7 @@ def analyze_circuit(
         diodes=results.diodes,
         zener_range=results.zener_range,
         waveform=results.waveform,
+        load_line=results.load_line,
     )
 
     # Güvenlik ağı: sonsuz/NaN sayı JSON'a çevrilemez ve 500 hatası verir;

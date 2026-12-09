@@ -73,6 +73,7 @@ MODEL_LABELS = {
     "SCHOTTKY": "Schottky",
     "CUSTOM": "özel diyot",
     "PHOTO": "foto diyot",
+    "TUNNEL": "tünel diyot",
 }
 
 
@@ -123,7 +124,13 @@ class DiodeInfo:
     color: Optional[str] = None           # LED rengi (RED/YELLOW/ORANGE/GREEN/BLUE)
     i_fm: Optional[float] = None          # en büyük ileri akım I_FM (A)
     light: Optional[bool] = None          # foto diyot ışık durumu (True: aydınlık, False: karanlık)
-    state: str = "OFF"                    # "ON" | "ZENER" | "OFF"
+    region: Optional[str] = None          # tünel diyot bölgesi (REVERSE/TUNNEL/PEAK/NEGATIVE/VALLEY/DIFFUSION)
+    ip: Optional[float] = None            # tünel diyot tepe akımı I_P (A)
+    vp: Optional[float] = None            # tünel diyot tepe gerilimi V_P (V)
+    iv: Optional[float] = None            # tünel diyot çukur akımı I_V (A)
+    vv: Optional[float] = None            # tünel diyot çukur gerilimi V_V (V)
+    vf: Optional[float] = None            # tünel diyot V_F (V)
+    state: str = "OFF"                    # "ON" | "ZENER" | "OFF" | "TUNNEL"
     group: List[str] = field(default_factory=list)   # özdeş paralel grup (kendisi dahil)
     rep: str = ""                         # grubun temsilcisi (eşdeğer kaynağın kimliği)
     i: float = 0.0                        # raporlanan akım: ON'da I_AK, ZENER'de pozitif I_KA (katot → anot)
@@ -155,6 +162,10 @@ class DiodeInfo:
     @property
     def is_led(self) -> bool:
         return self.model in ("LED", "IRLED")
+
+    @property
+    def is_tunnel(self) -> bool:
+        return self.model == "TUNNEL"
 
 
 @dataclass
@@ -667,6 +678,13 @@ def solve_with_diodes(parsed: ParsedCircuit, mode: AnalysisMode, frequency, anal
     """Diyotlu devre: durum araması → eşdeğer devre → mevcut çözücü → sonuçların tamamlanması."""
     from solver.circuit_solver import UNSOLVABLE_PREFIX, _solve_core
 
+    # Tünel diyotlu devre kendi kapısı ve yük doğrusu çözücüsüyle ayrılır (WAVEFORM'dan önce)
+    if any(e.element_type in DIODE_TYPES and e.params.get("model") == "TUNNEL" for e in parsed.elements):
+        from solver.tunnel import solve_tunnel_circuit
+        return solve_tunnel_circuit(
+            parsed, mode, frequency, analysis_type, target_probes, warnings,
+        )
+
     if analysis_type == AnalysisType.WAVEFORM:
         # Dalga Şekli kendi AC/kare/üçgen uygunluk denetimini yapar; DC kapısından önce ayrılır
         from solver.waveform import solve_waveform
@@ -865,14 +883,19 @@ def _complete_results(results, report: DiodeReport, equiv: ParsedCircuit, circui
     ec = results.element_currents
     totals: Dict[str, float] = {}
     for d in report.diodes:
-        if d.id == d.rep and d.state in ("ON", "ZENER") and not d.dropped and d.id in ec:
+        if d.id == d.rep and d.state in ("ON", "ZENER", "TUNNEL") and not d.dropped and d.id in ec:
             totals[d.id] = num_value(ec[d.id].value)
     for d in report.diodes:
-        total = totals.get(d.rep, 0.0) if d.state in ("ON", "ZENER") else 0.0
+        total = totals.get(d.rep, 0.0) if d.state in ("ON", "ZENER", "TUNNEL") else 0.0
         d.i_total = total
         if d.anode in nv and d.cathode in nv:
             d.v_ak = num_value(nv[d.anode].value) - num_value(nv[d.cathode].value)
-        if d.state == "ON":
+        if d.state == "TUNNEL":
+            # Tünel diyot eşdeğer kaynağı (+ anot, − katot): akım anot → katot işaretli (ters bölgede eksi olabilir)
+            d.i = total
+            d.i_ak = total
+            d.kind = "tunnel"
+        elif d.state == "ON":
             d.i = total / len(d.group) if d.group else total
             d.i_ak = d.i
             d.kind = "on" if abs(total) > I_TOL else "on_cut"
@@ -944,6 +967,8 @@ def _complete_results(results, report: DiodeReport, equiv: ParsedCircuit, circui
                     p = d.v_t * d.i
                 elif d.state == "ZENER":
                     p = d.v_z * d.i
+                elif d.state == "TUNNEL":
+                    p = (d.v_ak or 0.0) * d.i
                 else:
                     p = 0.0
                 new_pe[e.id] = power_entry(e.id, p)
@@ -974,6 +999,12 @@ def _complete_results(results, report: DiodeReport, equiv: ParsedCircuit, circui
             id=d.id, model=d.model, v_t=d.v_t,
             vz=d.v_z if d.is_zener else None, izm=d.i_zm,
             color=d.color, i_fm=d.i_fm, light=d.light,
+            region=d.region if d.is_tunnel else None,
+            ip=d.ip if d.is_tunnel else None,
+            vp=d.vp if d.is_tunnel else None,
+            iv=d.iv if d.is_tunnel else None,
+            vv=d.vv if d.is_tunnel else None,
+            vf=d.vf if d.is_tunnel else None,
             state=d.state,
             v_ak=None if d.v_ak is None else sig_round(d.v_ak), i=sig_round(d.i),
         )
@@ -991,6 +1022,10 @@ def with_diode_states(parsed: ParsedCircuit, diodes) -> ParsedCircuit:
             params = dict(e.params)
             params["state"] = by_id[e.id].state
             params["i"] = by_id[e.id].i
+            if by_id[e.id].region is not None:
+                params["region"] = by_id[e.id].region
+            if by_id[e.id].v_ak is not None:
+                params["v_ak"] = by_id[e.id].v_ak
             e = dataclasses.replace(e, params=params)
         new.elements.append(e)
     return new

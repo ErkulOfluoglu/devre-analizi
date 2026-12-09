@@ -58,6 +58,7 @@ namespace CircuitAnalyzer.WPF
             AnalysisPanel.EnlargeResonanceRequested += (_, data) => PlotOverlay.Show(data);
             AnalysisPanel.EnlargeZenerRangeRequested += (_, data) => PlotOverlay.Show(data);
             AnalysisPanel.EnlargeWaveformRequested += (_, data) => PlotOverlay.Show(data);
+            AnalysisPanel.EnlargeLoadLineRequested += (_, data) => PlotOverlay.Show(data);
             Closed += (_, _) => _backend.Dispose();
 
             AnalysisPanel.AnswerChecker = async req =>

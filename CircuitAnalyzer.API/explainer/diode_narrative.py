@@ -66,6 +66,9 @@ def _zener_spec(d) -> str:
 
 
 def _model_text(d) -> str:
+    if d.is_tunnel:
+        return (f"{d.id} (tünel diyot: I_P = {eng(d.ip, 'A')}, V_P = {_volts(d.vp)}, "
+                f"I_V = {eng(d.iv, 'A')}, V_V = {_volts(d.vv)}, V_F = {_volts(d.vf)})")
     if d.is_zener:
         return f"{d.id} (Zener, V_Z = {_volts(d.v_z)}" + (
             f", I_ZM = {eng(d.i_zm, 'A')})" if d.i_zm is not None else ")")
@@ -613,9 +616,12 @@ def build_diode_sections(report, results) -> List[ExplanationSection]:
 # ═══════════════════════════════════════════════════════
 
 def known_node_texts(elem: ParsedElement, node: str, other: str, value_text: str) -> Tuple[str, str]:
-    """Bilinen düğüm bölümünde iletimdeki diyot/zener: (açıklama, denklem)."""
+    """Bilinen düğüm bölümünde iletimdeki diyot/zener/tünel: (açıklama, denklem)."""
     p, n = elem.node_positive, elem.node_negative
-    if elem.params.get("zener_state") == "ZENER":
+    if elem.params.get("model") == "TUNNEL":
+        text = (f"{elem.id} tünel diyotu çalışma noktasındaki gerilimi V_Q = {_volts(elem.value)} "
+                f"olan kaynakla temsil edilir (anot {node_name(p)}, katot {node_name(n)}):")
+    elif elem.params.get("zener_state") == "ZENER":
         if elem.params.get("model") == "PHOTO":
             text = (f"{elem.id} aydınlıkta ters polarmada kısa devre gibi davranır (0 V; "
                     f"katot {node_name(p)}, anot {node_name(n)}):")
@@ -635,6 +641,7 @@ def known_node_texts(elem: ParsedElement, node: str, other: str, value_text: str
 
 def current_lines(report, currents: Dict[str, complex]) -> List[str]:
     """Eleman akımları bölümü: her diyot (gruplar bir kez)."""
+    from solver.tunnel import TUNNEL_REGION_LABELS
     lines = []
     done = set()
     for d in report.diodes:
@@ -644,6 +651,14 @@ def current_lines(report, currents: Dict[str, complex]) -> List[str]:
             lines.append(f"I_{d.id} = 0 (yalıtımda, açık devre)")
             continue
         total = complex(currents.get(d.rep, 0)).real if not d.dropped else 0.0
+        if d.state == "TUNNEL":
+            flow = f"anot → katot, {node_name(d.anode)} → {node_name(d.cathode)}"
+            reg_txt = TUNNEL_REGION_LABELS.get(d.region or "", d.region or "")
+            if abs(total) <= 1e-12:
+                lines.append(f"I_{d.id} = 0 (tünel diyot, {reg_txt})")
+            else:
+                lines.append(f"I_{d.id} = {eng(total, 'A')} (tünel diyot, {reg_txt}; {flow})")
+            continue
         if d.state == "ZENER":
             flow = f"katot → anot, {node_name(d.cathode)} → {node_name(d.anode)}"
             if d.is_photo:
@@ -671,7 +686,7 @@ def current_lines(report, currents: Dict[str, complex]) -> List[str]:
 
 
 def power_lines(report, currents: Dict[str, complex]) -> List[Tuple[str, float]]:
-    """Güç bölümü: iletimdeki diyot P = V_T·I, zener bölgesinde P = V_Z·I_Z, aydınlık foto diyot P = 0."""
+    """Güç bölümü: iletimdeki diyot P = V_T·I, zener P = V_Z·I_Z, tünel P = V_Q·I_Q."""
     out = []
     for d in report.diodes:
         if d.state == "OFF":
@@ -679,6 +694,17 @@ def power_lines(report, currents: Dict[str, complex]) -> List[Tuple[str, float]]
         total = complex(currents.get(d.rep, 0)).real if not d.dropped else 0.0
         i = total / len(d.group) if d.group else total
         if abs(i) <= 1e-15:
+            continue
+        if d.state == "TUNNEL":
+            v_q = d.v_ak if d.v_ak is not None else 0.0
+            p = v_q * i
+            if abs(p) <= 1e-15:
+                out.append((f"P_{d.id} = V_Q·I_Q = 0 (tünel diyot güç harcamaz)", 0.0))
+            else:
+                v_txt = f"({_volts(v_q)})" if v_q < 0 else _volts(v_q)
+                i_txt = f"({eng(i, 'A')})" if i < 0 else eng(i, "A")
+                out.append((f"P_{d.id} = V_Q·I_Q = {v_txt} · {i_txt} = {eng(p, 'W')} "
+                            "(çekilen; tünel diyot güç harcar)", p))
             continue
         if d.state == "ZENER":
             if d.is_photo:
@@ -714,8 +740,16 @@ def kcl_note(report) -> Optional[str]:
 
 
 def summary_lines(report, currents: Dict[str, complex]) -> List[str]:
+    from solver.tunnel import TUNNEL_REGION_LABELS
     out = []
     for d in report.diodes:
+        if d.state == "TUNNEL":
+            i = complex(currents.get(d.rep, 0)).real if not d.dropped else 0.0
+            reg_txt = TUNNEL_REGION_LABELS.get(d.region or "", d.region or "")
+            v_txt = _volts(d.v_ak) if d.v_ak is not None else "—"
+            i_txt = eng(i, "A") if abs(i) > 1e-15 else "0"
+            out.append(f"{d.id}: çalışma noktası V_Q = {v_txt}, I_Q = {i_txt} ({reg_txt})")
+            continue
         if d.state == "ZENER":
             i = complex(currents.get(d.rep, 0)).real if not d.dropped else 0.0
             if d.is_photo:

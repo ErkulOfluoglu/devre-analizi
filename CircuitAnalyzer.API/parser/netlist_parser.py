@@ -143,6 +143,16 @@ IRLED_DEFAULT_VF = 1.2
 SCHOTTKY_DEFAULT_VF = 0.3
 PHOTO_DEFAULT_VF = 0.7
 
+# Ders notları tünel diyot eğrisinin yalnızca şeklini verir, sayısal değer vermez;
+# bunlar standart örnek değerlerdir (VF: üçüncü bölgede akımın yeniden I_P'ye ulaştığı gerilim).
+TUNNEL_DEFAULTS: Dict[str, float] = {
+    "IP": 10e-3,
+    "VP": 0.1,
+    "IV": 1e-3,
+    "VV": 0.4,
+    "VF": 0.6,
+}
+
 # Bağımlı kaynakların Türkçe adı ve kontrol cümlesi (anlatım / asistan için)
 DEPENDENT_NAMES = {
     ElementType.VCVS: "Gerilim kontrollü gerilim kaynağı",
@@ -868,7 +878,7 @@ def _parse_diode(
             "CUSTOM": ("VF", "IFM"),
             "PHOTO": ("LIGHT",),
         }[model]
-        known_diode_keys = ("COLOR", "VF", "IFM", "LIGHT", "VZ", "IZM")
+        known_diode_keys = ("COLOR", "VF", "IFM", "LIGHT", "VZ", "IZM", "IP", "VP", "IV", "VV")
         kv_raw: Dict[str, str] = {}
         for tok in rest.split():
             if "=" not in tok:
@@ -981,18 +991,113 @@ def _parse_diode(
             params=params,
         )
 
+    if model == "TUNNEL":
+        if anode == cathode:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} tünel diyotunun anot ve katodu aynı düğüme (Düğüm {anode}) "
+                    "bağlı; böyle bir diyot devreyi değiştirmez. Uçlarını farklı düğümlere bağlayın.")
+            return None
+        allowed_tunnel = ("IP", "VP", "IV", "VV", "VF")
+        other_diode_keys = ("COLOR", "IFM", "LIGHT", "VZ", "IZM")
+        sym_labels = {
+            "IP": ("I_P (tepe akımı)", "10m"),
+            "VP": ("V_P (tepe gerilimi)", "0.1"),
+            "IV": ("I_V (çukur akımı)", "1m"),
+            "VV": ("V_V (çukur gerilimi)", "0.4"),
+            "VF": ("V_F", "0.6"),
+        }
+        kv: Dict[str, float] = {}
+        for tok in rest.split():
+            if "=" not in tok:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} tünel diyotunda '{tok}' parametresi anlaşılamadı; "
+                        "anahtar=değer biçiminde yazılmalı (örnek: IP=10m VP=0.1 IV=1m VV=0.4 VF=0.6).")
+                return None
+            k_raw, v_raw = tok.split("=", 1)
+            k = k_raw.upper()
+            if k not in allowed_tunnel:
+                if k in other_diode_keys:
+                    _reject(circuit,
+                            f"Satır {line_num}: {did} tünel diyotunda '{k_raw}' parametresi kullanılamaz; "
+                            "yalnızca IP, VP, IV, VV ve VF kullanılabilir.")
+                else:
+                    _reject(circuit,
+                            f"Satır {line_num}: {did} tünel diyotunda '{k_raw}' parametresi tanınmadı; "
+                            "yalnızca IP, VP, IV, VV ve VF kullanılabilir.")
+                return None
+            if k in kv:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} tünel diyotunda {k} parametresi birden fazla kez yazılmış.")
+                return None
+            try:
+                val = parse_spice_value(v_raw)
+            except ValueError:
+                val = float("nan")
+            if not math.isfinite(val) or val <= 0.0:
+                what, ex = sym_labels[k]
+                _reject(circuit,
+                        f"Satır {line_num}: {did} tünel diyotunun {what} değeri pozitif bir sayı olmalı "
+                        f"(örnek: {k}={ex}).")
+                return None
+            kv[k] = val
+
+        ip = kv.get("IP", TUNNEL_DEFAULTS["IP"])
+        vp = kv.get("VP", TUNNEL_DEFAULTS["VP"])
+        iv = kv.get("IV", TUNNEL_DEFAULTS["IV"])
+        vv = kv.get("VV", TUNNEL_DEFAULTS["VV"])
+        vf = kv.get("VF", TUNNEL_DEFAULTS["VF"])
+
+        if vf > 10.0:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} tünel diyotunun V_F değeri 10 V'u aşmamalı "
+                    "(V_P < V_V < V_F ≤ 10 V).")
+            return None
+        if not (vp < vv < vf):
+            _reject(circuit,
+                    f"Satır {line_num}: {did} tünel diyotunda gerilimler V_P (tepe gerilimi) < "
+                    "V_V (çukur gerilimi) < V_F sırasını sağlamalı (V_P < V_V < V_F ≤ 10 V).")
+            return None
+        if ip > 10.0:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} tünel diyotunun I_P (tepe akımı) değeri 10 A'i aşmamalı "
+                    "(I_V < I_P ≤ 10 A).")
+            return None
+        if not (iv < ip):
+            _reject(circuit,
+                    f"Satır {line_num}: {did} tünel diyotunda I_V (çukur akımı) < I_P (tepe akımı) "
+                    "olmalı (I_V < I_P ≤ 10 A).")
+            return None
+
+        # Tünel diyotun sabit eşik gerilimi (V_T) yoktur; v_t = 0.0 yalnızca alan uyumluluğu içindir
+        return ParsedElement(
+            id=did, element_type=ElementType.DIODE,
+            node_positive=anode, node_negative=cathode, value=0.0,
+            params={
+                "model": "TUNNEL", "v_t": 0.0,
+                "ip": ip, "vp": vp, "iv": iv, "vv": vv, "vf": vf,
+            },
+        )
+
     _reject(circuit,
             f"Satır {line_num}: {did} diyotunun modeli '{m.group(4)}' tanınmadı. Model IDEAL "
             "(ideal diyot, V_T = 0 V), SI (silisyum, V_T = 0,7 V), GE (germanyum, "
             "V_T = 0,3 V), ZENER (VZ=<değer> [IZM=<değer>]), LED ([COLOR=…] [VF=…] [IFM=…]), "
-            "IRLED ([VF=…] [IFM=…]), SCHOTTKY ([VF=…]), CUSTOM (VF=<değer> [IFM=…]) ya da "
-            "PHOTO ([LIGHT=ON|OFF]) olmalı.")
+            "IRLED ([VF=…] [IFM=…]), SCHOTTKY ([VF=…]), CUSTOM (VF=<değer> [IFM=…]), "
+            "PHOTO ([LIGHT=ON|OFF]) ya da TUNNEL ([IP=…] [VP=…] [IV=…] [VV=…] [VF=…]) olmalı.")
     return None
 
 
 def has_diodes(circuit: ParsedCircuit) -> bool:
     """Devrede en az bir diyot var mı?"""
     return any(e.element_type in DIODE_TYPES for e in circuit.elements)
+
+
+def has_tunnel_diodes(circuit: ParsedCircuit) -> bool:
+    """Devrede en az bir tünel diyot var mı?"""
+    return any(
+        e.element_type in DIODE_TYPES and e.params.get("model") == "TUNNEL"
+        for e in circuit.elements
+    )
 
 
 def has_waveform_sources(circuit: ParsedCircuit) -> bool:

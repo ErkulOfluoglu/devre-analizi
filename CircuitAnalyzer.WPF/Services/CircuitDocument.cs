@@ -90,7 +90,7 @@ namespace CircuitAnalyzer.WPF.Services
             [JsonPropertyName("balanced")] public bool? Balanced { get; set; }
             [JsonPropertyName("z")] public List<double[]>? Z { get; set; }
 
-            // ── Diyot ("DIODE"): model ("IDEAL", "SI", "GE", "ZENER", "LED", "IRLED", "SCHOTTKY", "CUSTOM", "PHOTO") ──
+            // ── Diyot ("DIODE"): model ("IDEAL", "SI", "GE", "ZENER", "LED", "IRLED", "SCHOTTKY", "CUSTOM", "PHOTO", "TUNNEL") ──
             [JsonPropertyName("model")]
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public string? Model { get; set; }
@@ -112,6 +112,15 @@ namespace CircuitAnalyzer.WPF.Services
             [JsonPropertyName("light")]
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public bool? Light { get; set; }
+            [JsonPropertyName("ip")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public double? Ip { get; set; }
+            [JsonPropertyName("iv")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public double? Iv { get; set; }
+            [JsonPropertyName("vv")]
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public double? Vv { get; set; }
         }
 
         public sealed class WireData
@@ -298,6 +307,13 @@ namespace CircuitAnalyzer.WPF.Services
                             break;
                         case DiodeModel.Photo:
                             d.Light = diode.PhotoLit;
+                            break;
+                        case DiodeModel.Tunnel:
+                            d.Ip = diode.PeakCurrent;
+                            d.Vp = diode.PeakVoltage;
+                            d.Iv = diode.ValleyCurrent;
+                            d.Vv = diode.ValleyVoltage;
+                            d.Vf = diode.TunnelForwardVoltage;
                             break;
                     }
                     break;
@@ -578,6 +594,7 @@ namespace CircuitAnalyzer.WPF.Services
                             "SCHOTTKY" => DiodeModel.Schottky,
                             "CUSTOM"   => DiodeModel.Custom,
                             "PHOTO"    => DiodeModel.Photo,
+                            "TUNNEL"   => DiodeModel.Tunnel,
                             _          => DiodeModel.Si,
                         };
                         var diode = new Diode(model);
@@ -616,6 +633,18 @@ namespace CircuitAnalyzer.WPF.Services
                             case DiodeModel.Photo:
                                 if (d.Light is { } lit)
                                     diode.PhotoLit = lit;
+                                break;
+                            case DiodeModel.Tunnel:
+                                if (d.Ip is { } ip && double.IsFinite(ip) && ip > 0)
+                                    diode.PeakCurrent = ip;
+                                if (d.Vp is { } vp && double.IsFinite(vp) && vp > 0)
+                                    diode.PeakVoltage = vp;
+                                if (d.Iv is { } iv && double.IsFinite(iv) && iv > 0)
+                                    diode.ValleyCurrent = iv;
+                                if (d.Vv is { } vv && double.IsFinite(vv) && vv > 0)
+                                    diode.ValleyVoltage = vv;
+                                if (d.Vf is { } tVf && double.IsFinite(tVf) && tVf > 0)
+                                    diode.TunnelForwardVoltage = tVf;
                                 break;
                         }
                         return diode;

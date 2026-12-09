@@ -840,6 +840,51 @@ namespace CircuitAnalyzer.WPF
             return null;
         }
 
+        /// <summary>
+        /// Tünel diyot parametrelerini doğrular: I_P ve I_V (mA cinsinden girilir, A döner),
+        /// V_P, V_V, V_F (V). Koşullar: hepsi &gt; 0, V_P &lt; V_V &lt; V_F ≤ 10 V, I_V &lt; I_P.
+        /// Sorun yoksa null, varsa Türkçe hata mesajı döndürür.
+        /// </summary>
+        internal static string? ValidateTunnelFields(
+            string? ipText, string? vpText, string? ivText, string? vvText, string? vfText,
+            out double ip, out double vp, out double iv, out double vv, out double vf)
+        {
+            ip = vp = iv = vv = vf = 0;
+
+            static string? ParsePositive(string? raw, string label, double unitScale, out double si)
+            {
+                si = 0;
+                string trimmed = (raw ?? string.Empty).Trim();
+                if (trimmed.Length == 0)
+                    return $"{label} boş bırakılamaz.";
+                if (!TryParseFieldValue(trimmed, unitScale, out double scaled))
+                    return $"{label} geçerli bir sayı olmalıdır.";
+                double value = scaled / unitScale;
+                if (!double.IsFinite(value) || value <= 0)
+                    return $"{label} sıfırdan büyük olmalıdır.";
+                si = value;
+                return null;
+            }
+
+            string? err;
+            if ((err = ParsePositive(ipText, "Tepe akımı I_P", 1e3, out ip)) != null) return err;
+            if ((err = ParsePositive(vpText, "Tepe gerilimi V_P", 1.0, out vp)) != null) return err;
+            if ((err = ParsePositive(ivText, "Çukur akımı I_V", 1e3, out iv)) != null) return err;
+            if ((err = ParsePositive(vvText, "Çukur gerilimi V_V", 1.0, out vv)) != null) return err;
+            if ((err = ParsePositive(vfText, "İleri gerilim V_F", 1.0, out vf)) != null) return err;
+
+            if (vf > 10.0)
+                return "İleri gerilim V_F en fazla 10 V olabilir (V_F ≤ 10 V).";
+            if (!(vp < vv))
+                return "Tepe gerilimi V_P, çukur gerilimi V_V'den küçük olmalıdır (V_P < V_V).";
+            if (!(vv < vf))
+                return "Çukur gerilimi V_V, ileri gerilim V_F'den küçük olmalıdır (V_V < V_F).";
+            if (!(iv < ip))
+                return "Çukur akımı I_V, tepe akımı I_P'den küçük olmalıdır (I_V < I_P).";
+
+            return null;
+        }
+
         private void BuildDiodeForm(Diode diode)
         {
             Title = $"{diode.Id} — Diyot Düzenle";
@@ -865,6 +910,7 @@ namespace CircuitAnalyzer.WPF
             combo.Items.Add(new ComboBoxItem { Content = "Schottky" });
             combo.Items.Add(new ComboBoxItem { Content = "Özel (V_T girilir)" });
             combo.Items.Add(new ComboBoxItem { Content = "Foto diyot" });
+            combo.Items.Add(new ComboBoxItem { Content = "Tünel diyot" });
             combo.SelectedIndex = diode.Model switch
             {
                 DiodeModel.Ideal    => 0,
@@ -875,6 +921,7 @@ namespace CircuitAnalyzer.WPF
                 DiodeModel.Schottky => 6,
                 DiodeModel.Custom   => 7,
                 DiodeModel.Photo    => 8,
+                DiodeModel.Tunnel   => 9,
                 _                   => 1,
             };
 
@@ -1023,6 +1070,47 @@ namespace CircuitAnalyzer.WPF
             AddHintTextTo(photoPanel, "Ders notlarındaki ideal model: karanlıkta ters yönde açık devre, aydınlıkta kısa devre; doğru yönde normal diyot gibi (0,7 V).");
             PropertiesPanel.Children.Add(photoPanel);
 
+            // ── Tünel diyot parametreleri (I_P, I_V mA cinsinden; V_P, V_V, V_F V cinsinden) ──
+            var tunnelPanel = new StackPanel();
+            bool isTunnel = diode.Model == DiodeModel.Tunnel;
+            var txtTunnelIp = new TextBox
+            {
+                Text = ((isTunnel ? diode.PeakCurrent : Diode.DefaultTunnelPeakCurrent) * 1e3).ToString("G12", TurkishNumber.Culture),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var txtTunnelVp = new TextBox
+            {
+                Text = (isTunnel ? diode.PeakVoltage : Diode.DefaultTunnelPeakVoltage).ToString("G12", TurkishNumber.Culture),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var txtTunnelIv = new TextBox
+            {
+                Text = ((isTunnel ? diode.ValleyCurrent : Diode.DefaultTunnelValleyCurrent) * 1e3).ToString("G12", TurkishNumber.Culture),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var txtTunnelVv = new TextBox
+            {
+                Text = (isTunnel ? diode.ValleyVoltage : Diode.DefaultTunnelValleyVoltage).ToString("G12", TurkishNumber.Culture),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var txtTunnelVf = new TextBox
+            {
+                Text = (isTunnel ? diode.TunnelForwardVoltage : Diode.DefaultTunnelForwardVoltage).ToString("G12", TurkishNumber.Culture),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            tunnelPanel.Children.Add(MakeCaption("Tepe akımı I_P (mA)"));
+            tunnelPanel.Children.Add(txtTunnelIp);
+            tunnelPanel.Children.Add(MakeCaption("Tepe gerilimi V_P (V)"));
+            tunnelPanel.Children.Add(txtTunnelVp);
+            tunnelPanel.Children.Add(MakeCaption("Çukur akımı I_V (mA)"));
+            tunnelPanel.Children.Add(txtTunnelIv);
+            tunnelPanel.Children.Add(MakeCaption("Çukur gerilimi V_V (V)"));
+            tunnelPanel.Children.Add(txtTunnelVv);
+            tunnelPanel.Children.Add(MakeCaption("İleri gerilim V_F (V)"));
+            tunnelPanel.Children.Add(txtTunnelVf);
+            AddHintTextTo(tunnelPanel, "Örnek değerler; kendi diyotunuzun kataloğundaki değerleri girin.");
+            PropertiesPanel.Children.Add(tunnelPanel);
+
             void UpdatePanels()
             {
                 int idx = combo.SelectedIndex;
@@ -1032,6 +1120,7 @@ namespace CircuitAnalyzer.WPF
                 schottkyPanel.Visibility = idx == 6 ? Visibility.Visible : Visibility.Collapsed;
                 customPanel.Visibility = idx == 7 ? Visibility.Visible : Visibility.Collapsed;
                 photoPanel.Visibility = idx == 8 ? Visibility.Visible : Visibility.Collapsed;
+                tunnelPanel.Visibility = idx == 9 ? Visibility.Visible : Visibility.Collapsed;
             }
             UpdatePanels();
             combo.SelectionChanged += (_, _) => UpdatePanels();
@@ -1040,6 +1129,11 @@ namespace CircuitAnalyzer.WPF
             double? validatedIzm = diode.ZenerMaxCurrent;
             double validatedVf = diode.ForwardVoltage;
             double? validatedIfm = diode.ForwardMaxCurrent;
+            double validatedIp = diode.PeakCurrent;
+            double validatedVp = diode.PeakVoltage;
+            double validatedIv = diode.ValleyCurrent;
+            double validatedVv = diode.ValleyVoltage;
+            double validatedTunnelVf = diode.TunnelForwardVoltage;
 
             _customValidations.Add(() =>
             {
@@ -1082,6 +1176,25 @@ namespace CircuitAnalyzer.WPF
                         return false;
                     }
                 }
+                else if (idx == 9)
+                {
+                    string? err = ValidateTunnelFields(
+                        txtTunnelIp.Text, txtTunnelVp.Text, txtTunnelIv.Text, txtTunnelVv.Text, txtTunnelVf.Text,
+                        out validatedIp, out validatedVp, out validatedIv, out validatedVv, out validatedTunnelVf);
+                    if (err != null)
+                    {
+                        ShowInputError(err);
+                        TextBox focusTarget =
+                            err.Contains("I_V", StringComparison.Ordinal) ? txtTunnelIv :
+                            err.Contains("I_P", StringComparison.Ordinal) ? txtTunnelIp :
+                            err.Contains("V_P", StringComparison.Ordinal) ? txtTunnelVp :
+                            err.Contains("V_V", StringComparison.Ordinal) ? txtTunnelVv :
+                            txtTunnelVf;
+                        focusTarget.Focus();
+                        focusTarget.SelectAll();
+                        return false;
+                    }
+                }
                 return true;
             });
 
@@ -1097,6 +1210,7 @@ namespace CircuitAnalyzer.WPF
                     6 => DiodeModel.Schottky,
                     7 => DiodeModel.Custom,
                     8 => DiodeModel.Photo,
+                    9 => DiodeModel.Tunnel,
                     _ => DiodeModel.Si,
                 };
                 switch (diode.Model)
@@ -1121,6 +1235,13 @@ namespace CircuitAnalyzer.WPF
                         break;
                     case DiodeModel.Photo:
                         diode.PhotoLit = chkPhotoLit.IsChecked == true;
+                        break;
+                    case DiodeModel.Tunnel:
+                        diode.PeakCurrent = validatedIp;
+                        diode.PeakVoltage = validatedVp;
+                        diode.ValleyCurrent = validatedIv;
+                        diode.ValleyVoltage = validatedVv;
+                        diode.TunnelForwardVoltage = validatedTunnelVf;
                         break;
                 }
             });
