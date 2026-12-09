@@ -171,7 +171,8 @@ namespace CircuitAnalyzer.WPF.Models
             DiodeModel.IrLed    => "IR",
             DiodeModel.Schottky => "Schottky",
             DiodeModel.Custom   => $"Vt={TurkishNumber.Format(ForwardVoltage, "0.###")}V",
-            DiodeModel.Photo    => PhotoLit ? "Foto ☀" : "Foto",
+            // "☀" simgesi arayüz yazı tipinde boş halka gibi çiziliyordu; ışık durumu düz yazıyla gösterilir
+            DiodeModel.Photo    => PhotoLit ? "Foto (ışık)" : "Foto",
             _                   => string.Empty
         };
 
