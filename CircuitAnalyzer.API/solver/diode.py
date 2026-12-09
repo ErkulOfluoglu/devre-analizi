@@ -900,6 +900,14 @@ def _complete_results(results, report: DiodeReport, equiv: ParsedCircuit, circui
             v = d.v_ak if d.v_ak is not None else d.v_ak_search
             d.kind = "reverse" if v < -1e-12 else ("zero" if abs(v) <= 1e-12 else "forward_low")
 
+        # Foto diyot doğru polarmada ışıktan bağımsız normal diyot gibi davranır (ders notu);
+        # öğrenci "Işık var" kutusunu değiştirip fark görmeyince nedenini bilsin
+        if d.model == "PHOTO" and not d.dropped and (d.state == "ON" or d.kind == "forward_low"):
+            errors.append(
+                f"ℹ {d.id} (foto diyot) doğru polarmada (anot + tarafta): bu yönde ışığın etkisi "
+                "yoktur, normal diyot gibi davranır. Işığın etkisini görmek için diyotu ters "
+                "çevirin (katot + tarafa): karanlıkta açık devre, aydınlıkta kısa devre olur.")
+
     # Eleman akımları: netlist sırasıyla (diyotlar her zaman anot → katot yönünde; KCL tutarlı kalır)
     info = report.by_id()
     new_ec = {}

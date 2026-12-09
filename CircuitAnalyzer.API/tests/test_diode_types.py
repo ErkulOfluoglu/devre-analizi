@@ -475,3 +475,17 @@ def test_assistant_new_diode_types_and_varikap():
     assert "Schottky" in system and "Foto diyot" in system and "Varikap" in system
     kv = known_values(shown, results, None, [])
     assert any(abs(v - 15e-3) < 1e-12 for v in kv._typed.get("A", ()))
+
+
+def test_photodiode_forward_bias_note(client):
+    # Doğru polarmada ışık bir şey değiştirmez: öğrenciye nedenini söyleyen ℹ notu çıkmalı
+    for light in ("ON", "OFF"):
+        d = analyze(client, f"V1 1 0 DC 9\nR1 1 2 1k\nD1 2 0 PHOTO LIGHT={light}")
+        assert cur(d, "D1") == pytest.approx(8.3e-3)
+        assert any(m.startswith("ℹ D1 (foto diyot) doğru polarmada") for m in d["errors"])
+    # Ters polarmada (asıl kullanım) not çıkmaz; ışık sonucu değiştirir
+    dark = analyze(client, "V1 1 0 DC 9\nR1 1 2 1k\nD1 0 2 PHOTO LIGHT=OFF")
+    lit = analyze(client, "V1 1 0 DC 9\nR1 1 2 1k\nD1 0 2 PHOTO LIGHT=ON")
+    for d in (dark, lit):
+        assert not any("foto diyot) doğru polarmada" in m for m in d["errors"])
+    assert nv(dark, "2") == pytest.approx(9.0) and nv(lit, "2") == pytest.approx(0.0)
