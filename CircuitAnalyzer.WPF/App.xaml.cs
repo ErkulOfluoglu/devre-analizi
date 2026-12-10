@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using CircuitAnalyzer.WPF.Services;
+using CircuitAnalyzer.WPF.Views;
 
 namespace CircuitAnalyzer.WPF
 {
@@ -70,6 +71,83 @@ namespace CircuitAnalyzer.WPF
 
             RegisterGlobalExceptionHandlers(CircuitAnalyzer.WPF.MainWindow.HasAnySelfTest(e.Args));
             base.OnStartup(e);
+
+            // Açılış ekranının karelerini PNG'ye yazan ekran testi: ana pencere hiç açılmaz
+            if (TryGetSplashShot(e.Args, out string? shotFolder))
+            {
+                try { SplashVisual.WriteShots(shotFolder!); }
+                catch (Exception ex) { CrashLog.Write(ex, "Açılış ekranı testi"); }
+                Shutdown();
+                return;
+            }
+
+            StartMainWindow(e.Args);
+        }
+
+        /// <summary>Açılış ekranında çözücü için en fazla bu kadar beklenir; sonra ana pencere yine açılır.</summary>
+        private static readonly TimeSpan SplashMaxWait = TimeSpan.FromSeconds(8);
+
+        /// <summary>
+        /// Ana pencereyi açar. App.xaml'da StartupUri yok: önce açılış ekranı gösterilsin, ana pencere
+        /// gizliyken kurulsun ve çözücü hemen başlasın diye pencere burada elle oluşturulur.
+        /// Ekran testleri açılış ekranı olmadan eskisi gibi doğrudan ana pencereyle çalışır.
+        /// </summary>
+        private void StartMainWindow(string[] args)
+        {
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            bool animate = SystemParameters.ClientAreaAnimation
+                           && RenderOptions.ProcessRenderMode != RenderMode.SoftwareOnly;
+            StartupSplash? splash = CircuitAnalyzer.WPF.MainWindow.HasAnySelfTest(args)
+                ? null
+                : StartupSplash.TryShow(ThemeManager.IsDark, animate);
+
+            var window = new CircuitAnalyzer.WPF.MainWindow();
+            MainWindow = window;
+            if (splash == null)
+            {
+                window.Show();
+                return;
+            }
+            _ = ShowAfterSplashAsync(window, splash, animate, started);
+        }
+
+        /// <summary>
+        /// Çözücü hazır olunca (ya da başlatılamayınca, ya da en geç SplashMaxWait sonunda) ana pencereyi
+        /// gösterir; açılış ekranı ana pencere ilk kez çizildikten sonra solar. Yapay bekleme yoktur:
+        /// çözücü animasyon bitmeden hazırsa animasyon yarıda kesilir.
+        /// </summary>
+        private async System.Threading.Tasks.Task ShowAfterSplashAsync(
+            CircuitAnalyzer.WPF.MainWindow window, StartupSplash splash, bool animate,
+            System.Diagnostics.Stopwatch started)
+        {
+            try
+            {
+                var backend = window.StartBackendEarly();
+                var remaining = SplashMaxWait - started.Elapsed;
+                if (remaining > TimeSpan.Zero)
+                    await System.Threading.Tasks.Task.WhenAny(backend, System.Threading.Tasks.Task.Delay(remaining));
+            }
+            catch (Exception ex)
+            {
+                // Çözücü hatası ana pencerede kendi kartıyla gösterilir; burada yalnız kayıt
+                CrashLog.Write(ex, "Açılışta çözücü beklenirken");
+            }
+            finally
+            {
+                window.ContentRendered += (_, _) => splash.Close(animate);
+                window.Show();
+                window.Activate();
+            }
+        }
+
+        private static bool TryGetSplashShot(string[] args, out string? folder)
+        {
+            folder = null;
+            int i = Array.FindIndex(args, a => string.Equals(a, "--splash-shot", StringComparison.OrdinalIgnoreCase));
+            if (i < 0 || i + 1 >= args.Length)
+                return false;
+            folder = System.IO.Path.GetFullPath(args[i + 1]);
+            return true;
         }
 
         private bool _showCrashDialogs;

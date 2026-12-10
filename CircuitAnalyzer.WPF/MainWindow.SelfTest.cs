@@ -33,7 +33,8 @@ namespace CircuitAnalyzer.WPF
                    args.Contains("--junction-shot", StringComparer.OrdinalIgnoreCase) ||
                    args.Contains("--wire-select-shot", StringComparer.OrdinalIgnoreCase) ||
                    args.Contains("--bend-shot", StringComparer.OrdinalIgnoreCase) ||
-                   args.Contains("--dependent-shot", StringComparer.OrdinalIgnoreCase);
+                   args.Contains("--dependent-shot", StringComparer.OrdinalIgnoreCase) ||
+                   args.Contains("--splash-shot", StringComparer.OrdinalIgnoreCase);
         }
 
         internal static bool TryGetOnboardingShot(string[] args, out OnboardingShotOptions? options)

@@ -91,7 +91,7 @@ namespace CircuitAnalyzer.WPF
             var args = Environment.GetCommandLineArgs();
             // --dependent-shot çözücüye ihtiyaç duymaz: arka ucu hiç başlatma
             if (!TryGetDependentShot(args, out _))
-                _backendStartTask = StartBackendAsync();
+                _backendStartTask ??= StartBackendAsync();   // açılış ekranı başlattıysa aynısı kullanılır
 
             if (TryGetOnboardingShot(args, out var obs))
             {
