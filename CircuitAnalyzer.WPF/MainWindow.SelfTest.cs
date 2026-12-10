@@ -272,6 +272,13 @@ namespace CircuitAnalyzer.WPF
                     SetZoom(zoomVal / 100.0);
                 }
 
+                // Sonuç kartlarının (dalga grafiği, filtre bloğu…) görüntüsü için: --results Sonuçlar sekmesini açar
+                if (cmd.Contains("--results", StringComparer.OrdinalIgnoreCase))
+                {
+                    AnalysisPanel.SelectExplanationView(false);
+                    await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
                 // Akım ışığı: --select R5 elemanı seçer (kolu yanar, cam kart açılır), --fps kare hızını yazar
                 int sel = Array.FindIndex(cmd, a => string.Equals(a, "--select", StringComparison.OrdinalIgnoreCase));
                 if (sel >= 0 && sel + 1 < cmd.Length

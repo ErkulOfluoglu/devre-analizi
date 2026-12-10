@@ -550,3 +550,51 @@ def test_filter_assistant_known_values():
     sys_msg = msgs[0]["content"]
     assert "T1__B" not in sys_msg
     assert known_values(parsed, results, 50.0, [sys_msg]) is not None
+
+
+# Bağımsız (işçiden ayrı yazılmış) kesin hesapla bulunmuş sabit değerler: test kendi
+# yardımcı fonksiyonuna dayanmasın diye rakamlar doğrudan yazıldı (V_max, V_min, V_r, V_DC)
+PINNED = [
+    (HW_100U.replace("100u", "1u"), 9.3, 0.00003, 9.29997, 2.91632),
+    (HW_100U.replace("100u", "10u"), 9.3, 1.99292, 7.30708, 5.25571),
+    (HW_100U.replace("100u", "22u"), 9.3, 4.39533, 4.90467, 6.74824),
+    (HW_100U, 9.3, 7.75558, 1.54442, 8.53097),
+    (CT_100U.replace("100u", "1u"), 9.3, 0.59418, 8.70582, 5.76758),
+    (CT_100U.replace("100u", "10u"), 9.3, 4.89158, 4.40842, 7.25770),
+    (CT_100U.replace("100u", "22u"), 9.3, 6.64048, 2.65952, 8.04443),
+    (CT_100U, 9.3, 8.52577, 0.77423, 8.92593),
+    (BR_100U.replace("100u", "1u"), 8.6, 0.39656, 8.20344, 5.13409),
+    (BR_100U.replace("100u", "10u"), 8.6, 4.46088, 4.13912, 6.66381),
+    (BR_100U.replace("100u", "22u"), 8.6, 6.11331, 2.48669, 7.41967),
+    (BR_100U, 8.6, 7.88017, 0.71983, 8.25150),
+    (BR_RMS_470U, 15.5706, 15.26280, 0.30776, 15.41946),
+]
+
+
+@pytest.mark.parametrize("net, vmax, vmin, vr, vdc", PINNED)
+def test_filter_pinned_independent_values(client, net, vmax, vmin, vr, vdc):
+    fl = analyze(client, net, waveform_output="R1")["waveform"]["filter"]
+    assert fl["v_max"] == pytest.approx(vmax, abs=1e-4)
+    assert fl["v_min"] == pytest.approx(vmin, abs=1e-4)
+    assert fl["v_r"] == pytest.approx(vr, abs=1e-4)
+    assert fl["v_dc"] == pytest.approx(vdc, abs=1e-4)
+
+
+def test_filter_output_capacitor_shows_load_voltage(client):
+    # Çıkış olarak C1 seçilirse aynı iki düğümdeki R1'in gerilimi gösterilir ve ℹ notu çıkar
+    for net in (BR_RMS_470U, BR_RMS_470U.replace("C1 3 0 470u", "C1 0 3 470u")):
+        d = analyze(client, net, waveform_output="C1")
+        assert d["waveform"]["output_id"] == "R1"
+        assert d["waveform"]["filter"]["v_min"] == pytest.approx(15.26280, abs=1e-4)
+        assert any(e.startswith("ℹ C1 kondansatörü R1 yük direnciyle aynı iki düğüme") for e in d["errors"])
+    # R1 seçilince not yok
+    d = analyze(client, BR_RMS_470U, waveform_output="R1")
+    assert not any("aynı iki düğüme bağlı olduğundan" in e for e in d["errors"])
+
+
+def test_filter_output_other_element_gets_filter_reason(client):
+    # Diyot ya da kaynak seçilirse kenetleyici mesajı değil, doğru çıkış elemanını söyleyen mesaj
+    for out in ("D1", "V1"):
+        d = analyze(client, BR_RMS_470U, waveform_output=out, status=422)
+        assert "kondansatörlü filtrede çıkış elemanı olarak R1 yük direncini seçin" in d["detail"]
+        assert "kenetleme" not in d["detail"]

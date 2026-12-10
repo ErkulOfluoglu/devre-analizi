@@ -126,6 +126,8 @@ class FilterSetup:
     pattern: str                                           # "HALF_WAVE" | "BRIDGE" | "CENTER_TAP"
     ct_diodes: Optional[Tuple[ParsedElement, ParsedElement]] = None
     diff_thresholds: bool = False
+    # Çıkış olarak kondansatör seçildiyse gerilim yük direnci üzerinden gösterilir; bunu söyleyen ℹ notu
+    output_note: Optional[str] = None
 
 
 @dataclass
@@ -513,7 +515,41 @@ def detect_waveform_circuit(
             c_nodes = {cap.node_positive, cap.node_negative}
             if len(c_nodes) == 2:
                 resistors = [e for e in parsed.elements if e.element_type == ElementType.RESISTOR]
+                parallel_res = [
+                    r for r in resistors
+                    if {r.node_positive, r.node_negative} == c_nodes
+                ]
                 wanted = (waveform_output or "").strip()
+                if wanted and wanted.upper() == cap.id.upper() and len(parallel_res) == 1:
+                    # Kondansatör ile yük direnci aynı iki düğüme bağlı: gerilimleri aynıdır,
+                    # çıkış yük direnci üzerinden gösterilir ve öğrenciye not düşülür
+                    load = parallel_res[0]
+                    setup, reason = _detect_filter(parsed, frequency, load.id, diodes, cap, load)
+                    if setup is not None and setup.filter is not None:
+                        setup.filter.output_note = (
+                            f"ℹ {cap.id} kondansatörü {load.id} yük direnciyle aynı iki düğüme bağlı "
+                            f"olduğundan gerilimleri aynıdır; çıkış gerilimi {load.id} üzerinden gösterildi."
+                        )
+                        return setup, reason
+                elif wanted and len(parallel_res) == 1:
+                    out_elem = next(
+                        (
+                            e for e in parsed.elements
+                            if not is_center_tap_lower(e) and e.id.upper() == wanted.upper()
+                        ),
+                        None,
+                    )
+                    if out_elem is not None and out_elem.id != parallel_res[0].id:
+                        # Devre aslında filtreli doğrultucuysa kenetleyici mesajı yanıltıcı olur:
+                        # öğrenciye doğru çıkış elemanını söyle
+                        load = parallel_res[0]
+                        probe, _ = _detect_filter(parsed, frequency, load.id, diodes, cap, load)
+                        if probe is not None:
+                            return None, (
+                                f"kondansatörlü filtrede çıkış elemanı olarak {load.id} yük direncini "
+                                f"seçin ({cap.id} filtre kondansatörü ile aynı iki düğüme bağlıdır); "
+                                f"{out_elem.id} için dalga şekli bu yöntemde gösterilmez"
+                            )
                 if wanted:
                     out_cand = next(
                         (
@@ -532,10 +568,6 @@ def detect_waveform_circuit(
                         else None
                     )
                 else:
-                    parallel_res = [
-                        r for r in resistors
-                        if {r.node_positive, r.node_negative} == c_nodes
-                    ]
                     load_cand = parallel_res[-1] if parallel_res else None
                 if load_cand is not None:
                     return _detect_filter(parsed, frequency, waveform_output, diodes, cap, load_cand)
@@ -2011,8 +2043,11 @@ def solve_waveform(
         return results, steps, errors
     if setup.filter is not None:
         results, steps, errors = _solve_filter(parsed, setup, target_probes, warnings)
-        if freq_note and results.waveform is not None:
-            errors.append(freq_note)
+        if results.waveform is not None:
+            if setup.filter.output_note:
+                errors.append(setup.filter.output_note)
+            if freq_note:
+                errors.append(freq_note)
         return results, steps, errors
 
     T = setup.period
