@@ -62,7 +62,10 @@ https://github.com/user-attachments/assets/6a0aa370-13cc-41c2-84c5-b9b9a4e97656
 | **Diyotlu DC devreler** | İdeal, Si (0,7 V) ve Ge (0,3 V) diyot; her diyotun iletimde mi yalıtımda mı olduğu gerekçesiyle, elektriksel eşdeğer devre ve çıkış gerilimi |
 | **Zener diyot** | Üç durum (iletim, yalıtım, kırılma), regülatör devresi, I_ZM aşım uyarısı |
 | **Zener aralığı** | Regülasyonun sürdüğü yük direnci ya da giriş gerilimi aralığı, grafikle; ters soru: verilen aralık için R_Y ya da V_İ |
-| **Dalga şekli** | Doğrultucu, kırpıcı ve kenetleyici devrelerde sinüs, kare ve üçgen giriş için bir periyotluk giriş/çıkış grafiği, iletim aralıkları, ortalama (DC) değer |
+| **Diyot çeşitleri** | LED (renge göre eşik gerilimi, akım sınırı, uygun ön direnç aralığı), IR LED, Schottky, eşiği sizin girdiğiniz diyot, foto diyot (ışık var/yok) ve varikap |
+| **Tünel diyot** | Yük doğrusu grafiği, bütün çalışma noktaları ve hangisinin kararlı olduğu |
+| **Dalga şekli** | Yarım dalga, köprü ve orta uçlu doğrultucu, kırpıcı ve kenetleyici; sinüs, kare ve üçgen giriş için giriş/çıkış grafiği, iletim aralıkları, ortalama (DC) değer ve giriş sinyalinin büyüklükleri (V_m, V_PP, V_etkin, f, T, ω) |
+| **Kondansatörlü filtre** | Doğrultucu çıkışındaki kondansatörün dolması ve boşalması, dalgalılık (V_r), ortalama değer ve ripıl faktörü; ders notu formülüyle karşılaştırma |
 
 DC ve AC (fazör) devrelerin hepsinde çalışır; AC değerleri [etkin ya da tepe](../../wiki/Etkin-ve-Tepe-Değer) olarak girip gösterebilirsiniz. Köprü gibi seri/paralele indirgenemeyen devrelerde **Δ–Y (üçgen–yıldız) dönüşümü** kendiliğinden devreye girer.
 
