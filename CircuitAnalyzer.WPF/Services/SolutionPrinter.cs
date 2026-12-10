@@ -413,6 +413,9 @@ namespace CircuitAnalyzer.WPF.Services
                     var waveformClamperLines = PrintContent.WaveformClamperSummaryLines(waveform);
                     var waveformClamperCheckRows = PrintContent.WaveformClamperCheckRows(waveform);
                     var waveformClamperRcNote = PrintContent.WaveformClamperRcNote(waveform);
+                    var waveformFilterRows = PrintContent.WaveformFilterRows(waveform);
+                    var waveformFilterConduction = PrintContent.WaveformFilterConductionLine(waveform);
+                    var waveformFilterNote = PrintContent.WaveformFilterNote(waveform);
                     var zenerRange = input.Response.ZenerRangeResult;
                     var zenerStepRows = PrintContent.ZenerRangeStepRows(zenerRange);
                     var zenerCheckRows = PrintContent.ZenerRangeCheckRows(zenerRange);
@@ -510,7 +513,7 @@ namespace CircuitAnalyzer.WPF.Services
                                 PrintContent.UnicodeMinus(Views.AnalysisPanel.FormatWaveformDcNumeric(waveform)), 12.5));
                             doc.Blocks.Add(pDc);
 
-                            if (waveform.Clamper == null && Views.AnalysisPanel.FormatWaveformBookFormula(waveform.BookFormula) is { } bookText)
+                            if (waveform.Clamper == null && waveform.Filter == null && Views.AnalysisPanel.FormatWaveformBookFormula(waveform.BookFormula) is { } bookText)
                             {
                                 var pBook = new Paragraph
                                 {
@@ -522,7 +525,7 @@ namespace CircuitAnalyzer.WPF.Services
                                 doc.Blocks.Add(pBook);
                             }
 
-                            if (waveform.Clamper == null && Views.AnalysisPanel.FormatWaveformConductionAngle(waveform.ConductionAngleDeg) is { } angleText)
+                            if (waveform.Clamper == null && waveform.Filter == null && Views.AnalysisPanel.FormatWaveformConductionAngle(waveform.ConductionAngleDeg) is { } angleText)
                             {
                                 var pAngle = new Paragraph
                                 {
@@ -532,6 +535,47 @@ namespace CircuitAnalyzer.WPF.Services
                                 };
                                 pAngle.Inlines.AddRange(SubscriptText.ToInlines(PrintContent.UnicodeMinus(angleText), 12));
                                 doc.Blocks.Add(pAngle);
+                            }
+
+                            if (waveform.Filter != null)
+                            {
+                                var pFilterHead = TableHeading("Kondansatörlü filtre", 6);
+
+                                if (waveformFilterRows.Count > 0)
+                                {
+                                    var tblFilter = CreateTable(doc, new[] { "Büyüklük", "Değer" }, new[] { 200.0, 320.0 });
+                                    var rg = tblFilter.RowGroups[0];
+                                    foreach (var (label, value) in waveformFilterRows)
+                                        rg.Rows.Add(CreateRow(doc, new[] { label, value }));
+                                    doc.Blocks.Add(tblFilter);
+                                    tableGroups.Add((tableGroups.Count == 0 ? pResTitle : pFilterHead, pFilterHead, tblFilter));
+                                }
+
+                                if (!string.IsNullOrWhiteSpace(waveformFilterConduction))
+                                {
+                                    var pCond = new Paragraph
+                                    {
+                                        FontSize = 11.5,
+                                        Foreground = brushSecondary,
+                                        Margin = new Thickness(0, 2, 0, waveformFilterNote.HasValue ? 2 : 6)
+                                    };
+                                    pCond.Inlines.AddRange(SubscriptText.ToInlines(waveformFilterConduction, 11.5));
+                                    doc.Blocks.Add(pCond);
+                                }
+
+                                if (waveformFilterNote is { } fNote)
+                                {
+                                    var pNote = new Paragraph
+                                    {
+                                        FontSize = 12,
+                                        FontWeight = fNote.IsWarning ? FontWeights.SemiBold : FontWeights.Normal,
+                                        FontStyle = fNote.IsWarning ? FontStyles.Normal : FontStyles.Italic,
+                                        Foreground = fNote.IsWarning ? GetBrush(doc, "Brush.Warning") : brushSecondary,
+                                        Margin = new Thickness(0, 2, 0, 6)
+                                    };
+                                    pNote.Inlines.AddRange(SubscriptText.ToInlines(fNote.Text, 12));
+                                    doc.Blocks.Add(pNote);
+                                }
                             }
 
                             if (waveform.Clamper != null)

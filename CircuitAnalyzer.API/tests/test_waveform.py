@@ -247,9 +247,11 @@ def test_waveform_without_diode_falls_back(client):
 
 
 def test_waveform_with_capacitor_refused(client):
-    net = "V1 1 0 SINE(0 10 50)\nD1 1 2 SI\nR1 2 0 1k\nC1 2 0 100u"
+    # Faz 4c-4 ile yüke paralel tek filtre kondansatörü artık desteklenir;
+    # doğrultucu ile filtre kondansatörü arasında seri direnç olan yerleşim hâlâ reddedilir.
+    net = "V1 1 0 SINE(0 10 50)\nD1 1 2 SI\nR0 2 3 100\nR1 3 0 1k\nC1 3 0 100u"
     d = analyze(client, net, analysis_type="WAVEFORM", mode="AC_TIME", status=422)
-    assert "kondansatör" in d["detail"]
+    assert "kondansatör" in d["detail"].lower()
 
 
 @pytest.mark.parametrize("net", [SQUARE_SI, TRIANGLE_SI, "V1 1 0 SQUARE(5 -5 1k)\nR1 1 0 1k"])

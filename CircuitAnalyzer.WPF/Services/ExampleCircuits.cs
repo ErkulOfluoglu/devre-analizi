@@ -74,6 +74,7 @@ namespace CircuitAnalyzer.WPF.Services
             DcTunnelDiodeThreePoints,
             DcTunnelDiodeSinglePoint,
             AcCenterTapFullWaveRectifierSi,
+            AcBridgeRectifierWithCapacitorFilter,
         };
 
         // ═══════════════════════════════════════════════════════
@@ -639,6 +640,61 @@ namespace CircuitAnalyzer.WPF.Services
             c.Connect(d2.Pins[1], r1.Pins[0]);
             c.Connect(t1.Pins[1], r1.Pins[1]);
             c.Connect(r1.Pins[1], gnd.Pins[0]);
+            return c;
+        }
+
+        /// <summary>
+        /// Köprü doğrultucu + kondansatörlü filtre: VAC1 (12 V etkin, 50 Hz) → D1–D4 Si köprü →
+        /// [C1 = 470 µF ∥ R1 = 1 kΩ] → GND (köprünün eksi çıkış düğümü toprakta).
+        /// </summary>
+        public static ExampleCircuit AcBridgeRectifierWithCapacitorFilter()
+        {
+            var c = new ExampleCircuit
+            {
+                Name = "Köprü doğrultucu + kondansatörlü filtre",
+                Description = "12 V etkin (50 Hz) AC kaynak, 4 Si diyotlu köprü, R1 = 1 kΩ yük ve C1 = 470 µF filtre kondansatörü. Dalga Şekli ile süzülmüş çıkışı ve dalgalılığı inceleyin.",
+                SuggestedAnalysisType = AnalysisTypes.Waveform,
+                SuggestedWaveformOutput = "R1",
+            };
+
+            var vac = c.Add(new AcVoltageSource
+            {
+                Waveform = AcWaveform.Sine,
+                Amplitude = 12,
+                Frequency = 50,
+                Phase = 0,
+                InputMode = AcInputMode.Physical,
+                ValueKind = AcValueKind.Rms,
+            }, "VAC1", 80, 180, 90);
+
+            // 270° döndürme: Pins[0] (Anot) altta, Pins[1] (Katot) üstte — tüm diyotlar yukarı bakar
+            var d1 = c.Add(new Diode(DiodeModel.Si), "D1", 220, 100, 270);
+            var d3 = c.Add(new Diode(DiodeModel.Si), "D3", 220, 220, 270);
+            var d2 = c.Add(new Diode(DiodeModel.Si), "D2", 340, 100, 270);
+            var d4 = c.Add(new Diode(DiodeModel.Si), "D4", 340, 220, 270);
+
+            var c1 = c.Add(new Capacitor { Value = 470e-6 }, "C1", 460, 160, 90);
+            var r1 = c.Add(new Resistor { Value = 1000 }, "R1", 580, 160, 90);
+            var gnd = c.Add(new GroundElement(), "GND1", 480, 320);
+
+            // AC+ düğümü (VAC1+ ↔ D1 anodu ↔ D3 katodu)
+            c.Connect(vac.Pins[0], d1.Pins[0]);
+            c.Connect(d1.Pins[0], d3.Pins[1]);
+
+            // AC− düğümü (VAC1− ↔ D2 anodu ↔ D4 katodu)
+            c.Connect(vac.Pins[1], d4.Pins[1]);
+            c.Connect(d2.Pins[0], d4.Pins[1]);
+
+            // Pozitif çıkış düğümü (D1 katodu ↔ D2 katodu ↔ C1 üst ↔ R1 üst)
+            c.Connect(d1.Pins[1], d2.Pins[1]);
+            c.Connect(d2.Pins[1], c1.Pins[0]);
+            c.Connect(c1.Pins[0], r1.Pins[0]);
+
+            // Negatif çıkış / toprak düğümü (D3 anodu ↔ D4 anodu ↔ C1 alt ↔ R1 alt ↔ GND1)
+            c.Connect(d3.Pins[0], d4.Pins[0]);
+            c.Connect(d4.Pins[0], c1.Pins[1]);
+            c.Connect(c1.Pins[1], r1.Pins[1]);
+            c.Connect(c1.Pins[1], gnd.Pins[0]);
             return c;
         }
     }

@@ -150,6 +150,62 @@ public partial class AnalysisPanel
         return string.IsNullOrWhiteSpace(cleaned) ? null : TurkishNumber.NormalizeForDisplay(cleaned);
     }
 
+    internal const string WaveformFilterBookUnavailableText =
+        "Formül uygulanmadı (V_r tepe değere göre çok büyük ya da giriş sinüs değil)";
+
+    internal const string WaveformFilterOutOfRangeText =
+        "Formül geçerlilik sınırının dışında (V_r > %10)";
+
+    /// <summary>Dalgalılık faktörünü oran ve yüzde olarak yazar: 0,0872 (%8,72).</summary>
+    internal static string FormatWaveformFilterRf(double rf)
+    {
+        if (!double.IsFinite(rf))
+            return "—";
+        string ratio = TurkishNumber.FormatDisplay(rf, "0.####");
+        string pct = TurkishNumber.FormatDisplay(rf * 100.0, "0.##");
+        return $"{ratio} (%{pct})";
+    }
+
+    internal static string FormatWaveformFilterConductionRatio(WaveformFilterDto filter)
+    {
+        double pct = double.IsFinite(filter.ConductionRatio)
+            ? Math.Clamp(filter.ConductionRatio, 0.0, 1.0) * 100.0
+            : 0.0;
+        return $"Diyotlar periyodun %{TurkishNumber.Format(pct, "0.#")} kadar iletimde";
+    }
+
+    /// <summary>
+    /// Kondansatörlü filtre bloğunun etiket/değer satırları (ekrandaki kart ve yazdırma aynı satırları kullanır).
+    /// </summary>
+    internal static List<(string Label, string Value)> WaveformFilterRows(WaveformFilterDto filter)
+    {
+        var rows = new List<(string Label, string Value)>
+        {
+            ("τ = R_L·C", $"{EngFormat.Format(filter.Tau, "s")} ({EngFormat.Format(filter.RL, "Ω")} · {EngFormat.Format(filter.C, "F")})"),
+            ("Dalgalılık frekansı f_r", EngFormat.Format(filter.RippleFrequency, "Hz")),
+            ("V_O,tepe", FormatDiodeVoltage(filter.VPeak)),
+            ("V_max / V_min", $"{FormatDiodeVoltage(filter.VMax)} / {FormatDiodeVoltage(filter.VMin)}"),
+            ("V_r (sayısal)", FormatDiodeVoltage(filter.VR)),
+        };
+
+        if (filter.Book is { } book)
+            rows.Add(("V_r (ders notu formülü)", FormatDiodeVoltage(book.VR)));
+
+        rows.Add(("V_DC (sayısal)", FormatDiodeVoltage(filter.VDc)));
+
+        if (filter.Book is { } bookDc)
+        {
+            rows.Add(("V_DC (formül)", FormatDiodeVoltage(bookDc.VDc)));
+            rows.Add(("Rf (sayısal / formül)", $"{FormatWaveformFilterRf(filter.Rf)} / {FormatWaveformFilterRf(bookDc.Rf)}"));
+        }
+        else
+        {
+            rows.Add(("Rf (sayısal)", FormatWaveformFilterRf(filter.Rf)));
+        }
+
+        return rows;
+    }
+
     private Border BuildWaveformCard(WaveformResultDto wf)
     {
         var card = new Border
@@ -221,8 +277,8 @@ public partial class AnalysisPanel
         SubscriptText.Apply(txtDc);
         stack.Children.Add(txtDc);
 
-        // Kenetleyicide kitap formülü ve iletim açısı satırları gösterilmez
-        if (wf.Clamper == null && FormatWaveformBookFormula(wf.BookFormula) is { } bookText)
+        // Kenetleyici ve kondansatörlü filtrede kitap formülü ve iletim açısı satırları gösterilmez
+        if (wf.Clamper == null && wf.Filter == null && FormatWaveformBookFormula(wf.BookFormula) is { } bookText)
         {
             var txtBook = new TextBlock
             {
@@ -236,7 +292,7 @@ public partial class AnalysisPanel
             stack.Children.Add(txtBook);
         }
 
-        if (wf.Clamper == null && FormatWaveformConductionAngle(wf.ConductionAngleDeg) is { } angleText)
+        if (wf.Clamper == null && wf.Filter == null && FormatWaveformConductionAngle(wf.ConductionAngleDeg) is { } angleText)
         {
             var txtAngle = new TextBlock
             {
@@ -248,6 +304,127 @@ public partial class AnalysisPanel
             txtAngle.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Text.Secondary");
             SubscriptText.Apply(txtAngle);
             stack.Children.Add(txtAngle);
+        }
+
+        // Kondansatörlü filtre özeti: τ, f_r, tepe, V_max/V_min, V_r, V_DC, Rf, iletim oranı ve formül durumu
+        if (wf.Filter is { } filter)
+        {
+            var filterHeader = new TextBlock
+            {
+                Text = "Kondansatörlü filtre",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 6, 0, 6)
+            };
+            filterHeader.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Text.Secondary");
+            stack.Children.Add(filterHeader);
+
+            var filterCard = new Border { Margin = new Thickness(0, 0, 0, 8) };
+            filterCard.SetResourceReference(StyleProperty, "Card.Inset");
+            var filterStack = new StackPanel();
+
+            var filterGrid = new Grid();
+            filterGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            filterGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var rows = WaveformFilterRows(filter);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                filterGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                var lblTb = new TextBlock
+                {
+                    Text = rows[i].Label,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(2, 2, 12, 2)
+                };
+                lblTb.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Text.Secondary");
+                SubscriptText.Apply(lblTb);
+                Grid.SetRow(lblTb, i);
+                Grid.SetColumn(lblTb, 0);
+                filterGrid.Children.Add(lblTb);
+
+                var valTb = new TextBlock
+                {
+                    Text = rows[i].Value,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(2, 2, 2, 2)
+                };
+                valTb.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Text.Primary");
+                SubscriptText.Apply(valTb);
+                Grid.SetRow(valTb, i);
+                Grid.SetColumn(valTb, 1);
+                filterGrid.Children.Add(valTb);
+            }
+
+            filterStack.Children.Add(filterGrid);
+
+            var txtConduction = new TextBlock
+            {
+                Text = FormatWaveformFilterConductionRatio(filter),
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(2, 6, 2, 0)
+            };
+            txtConduction.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Text.Secondary");
+            filterStack.Children.Add(txtConduction);
+
+            if (filter.Book == null)
+            {
+                var txtNoBook = new TextBlock
+                {
+                    Text = WaveformFilterBookUnavailableText,
+                    FontSize = 11.5,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(2, 4, 2, 0)
+                };
+                txtNoBook.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Text.Secondary");
+                SubscriptText.Apply(txtNoBook);
+                filterStack.Children.Add(txtNoBook);
+            }
+
+            filterCard.Child = filterStack;
+            stack.Children.Add(filterCard);
+
+            if (filter.Book is { Within10Pct: false })
+            {
+                var warnBorder = new Border { Margin = new Thickness(0, 0, 0, 8) };
+                warnBorder.SetResourceReference(StyleProperty, "InfoBar.Warning");
+
+                var warnGrid = new Grid();
+                warnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                warnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var warnIcon = new Icon
+                {
+                    Width = 16,
+                    Height = 16,
+                    Margin = new Thickness(0, 2, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Top
+                };
+                warnIcon.SetResourceReference(Icon.DataProperty, "Icon.Warning");
+                warnIcon.SetResourceReference(Control.ForegroundProperty, "Brush.Warning");
+                Grid.SetColumn(warnIcon, 0);
+                warnGrid.Children.Add(warnIcon);
+
+                var warnTb = new TextBlock
+                {
+                    Text = WaveformFilterOutOfRangeText,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    TextWrapping = TextWrapping.Wrap,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                warnTb.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Warning");
+                SubscriptText.Apply(warnTb);
+                Grid.SetColumn(warnTb, 1);
+                warnGrid.Children.Add(warnTb);
+
+                warnBorder.Child = warnGrid;
+                stack.Children.Add(warnBorder);
+            }
         }
 
         // Kenetleme özeti, sağlama tablosu ve RC notu

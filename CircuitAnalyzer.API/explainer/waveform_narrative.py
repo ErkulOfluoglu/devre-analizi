@@ -436,11 +436,240 @@ def _build_clamper_sections(analysis) -> List[ExplanationSection]:
     return [s.build() for s in sections if s.blocks]
 
 
+_FILTER_RECTIFIER_NAMES = {
+    "HALF_WAVE": "yarım dalga doğrultucu",
+    "BRIDGE": "tam dalga (köprü) doğrultucu",
+    "CENTER_TAP": "tam dalga (orta uçlu) doğrultucu",
+}
+
+
+def _build_filter_sections(analysis) -> List[ExplanationSection]:
+    """Kondansatör filtreli doğrultucu (ripıl) için Türkçe anlatım bölümleri."""
+    setup = analysis.setup
+    fsetup = setup.filter
+    sm = analysis.summary
+    fi = sm.filter
+    assert fsetup is not None and fi is not None
+
+    cap = fsetup.capacitor
+    load = fsetup.load
+    sections: List[_Sec] = []
+
+    # ── 1. Devreyi Tanıyalım ──
+    s1 = _Sec("Devreyi Tanıyalım")
+    shape_tr = _SHAPE_LABELS[setup.shape]
+    if setup.shape == "SQUARE":
+        src_desc = (
+            f"Giriş kaynağı {setup.source.id}: {shape_tr} dalga, "
+            f"seviyeler V₁ = {_volts(setup.v1)} ve V₂ = {_volts(setup.v2)}, "
+            f"f = {eng(setup.frequency, 'Hz')}, periyot T = 1/f = {eng(setup.period, 's')}."
+        )
+    elif setup.is_center_tap:
+        off_txt = f", ofset {_volts(setup.offset)}" if abs(setup.offset) > 1e-12 else ""
+        src_desc = (
+            f"Giriş kaynağı: {setup.source.id} orta uçlu trafonun sekonderi "
+            f"(her yarı tepe değeri V_m = {_volts(setup.amplitude)}{off_txt}, "
+            f"f = {eng(setup.frequency, 'Hz')}, periyot T = 1/f = {eng(setup.period, 's')})."
+        )
+    else:
+        off_txt = f", ofset {_volts(setup.offset)}" if abs(setup.offset) > 1e-12 else ""
+        src_desc = (
+            f"Giriş kaynağı {setup.source.id}: {shape_tr} dalga, "
+            f"tepe değeri V_m = {_volts(setup.amplitude)}{off_txt}, "
+            f"f = {eng(setup.frequency, 'Hz')}, periyot T = 1/f = {eng(setup.period, 's')}."
+        )
+    s1.add("text", src_desc)
+    s1.add("text", "Diyotlar: " + ", ".join(_diode_spec(d) for d in setup.diodes) + ".")
+    s1.add(
+        "text",
+        f"Filtre kondansatörü {cap.id} = {eng(cap.value, 'F')}, yük direnci "
+        f"{load.id} = {eng(load.value, 'Ω')} ile paralel bağlıdır "
+        f"(τ = R_L·C = {eng(fi.tau, 's')}). Çıkış gerilimi {sm.output_label}, "
+        f"{ek(sm.output_id, 'in')} uçlarından alınır.",
+    )
+    s1.add(
+        "note",
+        f"Düğüm gerilimleri pozitif tepe anındaki değerlerdir; tepede dV/dt = 0 olduğundan "
+        f"{cap.id} akımı 0 A, gerilimi V_O,tepe = {_volts(fi.v_peak)} ve diyot akımı yük akımına eşittir.",
+    )
+    sections.append(s1)
+
+    # ── 2. Giriş Sinyalinin Büyüklükleri ──
+    sections.append(_signal_quantities_section(analysis))
+
+    # ── 3. Eşik Gerilimi ──
+    s3 = _Sec("Eşik Gerilimi")
+    if analysis.path_threshold_expr:
+        s3.add("text", "İletim yolundaki toplam eşik gerilimi:")
+        s3.add("math", analysis.path_threshold_expr)
+    else:
+        s3.add("text", "Devredeki diyotların eşik gerilimleri:")
+        for d in setup.diodes:
+            s3.add("math", _diode_spec(d))
+    sections.append(s3)
+
+    # ── 4. Kondansatörsüz Çıkış ──
+    s4 = _Sec("Kondansatörsüz Çıkış")
+    rect_name = _FILTER_RECTIFIER_NAMES[fsetup.pattern]
+    pol_word = "pozitif" if analysis.pattern_positive else "negatif"
+    s4.add("text", f"Kondansatör açık kabul edildiğinde devre {pol_word} çıkışlı bir {rect_name}dur.")
+    n_diodes = 2 if fsetup.pattern == "BRIDGE" else 1
+    if (
+        setup.shape == "SINE"
+        and abs(setup.offset) <= 1e-12
+        and not fsetup.diff_thresholds
+        and abs(fi.v_peak) > 1e-9
+    ):
+        v_t = float(setup.diodes[0].params["v_t"])
+        if analysis.pattern_positive:
+            if v_t == 0.0:
+                s4.add("math", f"V_O,tepe = V_m = {_volts(fi.v_peak)}")
+            elif n_diodes == 1:
+                s4.add(
+                    "math",
+                    f"V_O,tepe = V_m {MINUS} V_T = {_volts(setup.amplitude)} {MINUS} {_volts(v_t)} = {_volts(fi.v_peak)}",
+                )
+            else:
+                s4.add(
+                    "math",
+                    f"V_O,tepe = V_m {MINUS} 2·V_T = {_volts(setup.amplitude)} {MINUS} 2·{_volts(v_t)} = {_volts(fi.v_peak)}",
+                )
+        else:
+            if v_t == 0.0:
+                s4.add("math", f"V_O,tepe = {MINUS}V_m = {_volts(fi.v_peak)}")
+            elif n_diodes == 1:
+                s4.add(
+                    "math",
+                    f"V_O,tepe = {MINUS}(V_m {MINUS} V_T) = {MINUS}({_volts(setup.amplitude)} {MINUS} {_volts(v_t)}) = {_volts(fi.v_peak)}",
+                )
+            else:
+                s4.add(
+                    "math",
+                    f"V_O,tepe = {MINUS}(V_m {MINUS} 2·V_T) = {MINUS}({_volts(setup.amplitude)} {MINUS} 2·{_volts(v_t)}) = {_volts(fi.v_peak)}",
+                )
+    else:
+        s4.add("math", f"V_O,tepe = {_volts(fi.v_peak)}")
+    if fsetup.pattern == "HALF_WAVE":
+        s4.add("math", f"f_r = f = {eng(fi.ripple_frequency, 'Hz')}")
+    else:
+        s4.add("math", f"f_r = 2·f = {eng(fi.ripple_frequency, 'Hz')}")
+    s4.add("result", f"V_O,tepe = {_volts(fi.v_peak)}")
+    sections.append(s4)
+
+    # ── 5. Kondansatörün Dolması ve Boşalması ──
+    s5 = _Sec("Kondansatörün Dolması ve Boşalması")
+    s5.add(
+        "text",
+        f"Her tepe yakınında diyotlar iletime geçer ve {cap.id} kondansatörü V_O,tepe = {_volts(fi.v_peak)} "
+        f"değerine kadar dolar. Tepe geçildikten sonra diyotlar yalıtıma girer; {cap.id}, "
+        f"{load.id} yük direnci üzerinden τ = R_L·C zaman sabitesiyle üstel olarak boşalır.",
+    )
+    s5.add("math", f"τ = R_L·C = {eng(fi.r_l, 'Ω')}·{eng(fi.c, 'F')} = {eng(fi.tau, 's')}")
+    t_r = 1.0 / fi.ripple_frequency
+    if fi.conduction_ratio > 0.0:
+        t_cond = fi.conduction_ratio * t_r
+        pct_cond = 100.0 * fi.conduction_ratio
+        s5.add(
+            "text",
+            f"Her dalgalılık periyodunda (T_r = 1/f_r = {eng(t_r, 's')}) iletim yalnızca "
+            f"{eng(t_cond, 's')} (periyodun %{num(pct_cond)}) sürer; yükün çektiği enerji bu kısa "
+            "aralıkta aktarıldığı için diyot akım darbeleri (i_D = i_R + C·dv/dt) yük akımından "
+            "çok daha büyüktür.",
+        )
+    else:
+        s5.add("text", "Giriş gerilimi diyot eşik gerilimini aşmadığından iletim oluşmaz.")
+    s5.add("result", f"τ = {eng(fi.tau, 's')}")
+    sections.append(s5)
+
+    # ── 6. Dalgalılık (Ripıl) ──
+    s6 = _Sec("Dalgalılık (Ripıl)")
+    s6.add("math", f"V_O,max = {_volts(fi.v_max)},  V_O,min = {_volts(fi.v_min)}")
+    s6.add("math", f"V_r (sayısal, tepeden tepeye) = V_O,max {MINUS} V_O,min = {_volts(fi.v_r)}")
+    s6.add("math", f"Rf (sayısal) = V_r / |V_DC| = {num(fi.rf)} (%{num(100.0 * fi.rf)})")
+    s6.add(
+        "note",
+        "Ders notları dalgalılık faktörünü tepeden tepeye V_r ile Rf = V_r / V_DC olarak tanımlar.",
+    )
+    if fi.book is not None:
+        bk = fi.book
+        s6.add(
+            "math",
+            f"V_r (kitap) = |V_O,tepe| / (f_r·R_L·C) = {_volts(abs(fi.v_peak))} / "
+            f"({eng(fi.ripple_frequency, 'Hz')}·{eng(fi.r_l, 'Ω')}·{eng(fi.c, 'F')}) = {_volts(bk.v_r)}",
+        )
+        s6.add("math", f"Rf (kitap) = V_r / |V_DC| = {num(bk.rf)} (%{num(100.0 * bk.rf)})")
+        if not bk.within_10pct:
+            s6.add(
+                "note",
+                f"Ders notlarına göre bu formüller V_r tepe değerin en fazla %10'u olduğunda "
+                f"geçerlidir; burada %{num(100.0 * bk.ratio)} olduğundan sayısal sonuç esas alınmalıdır.",
+            )
+        s6.add(
+            "note",
+            "Kitap formülü boşalmanın tüm dalgalılık periyodu boyunca doğrusal sürdüğünü varsayar; "
+            "gerçekte boşalma üstel ve daha kısa olduğundan sayısal V_r daha küçük, sayısal V_DC daha büyüktür.",
+        )
+    else:
+        if setup.shape != "SINE" or abs(setup.offset) > 1e-12:
+            s6.add(
+                "note",
+                "Kitap dalgalılık formülleri yalnızca sıfır eksenli sinüs giriş için geçerlidir; "
+                "bu devrede yalnızca sayısal sonuç verilir.",
+            )
+        elif fsetup.diff_thresholds:
+            s6.add(
+                "note",
+                "Diyotların eşik gerilimleri farklı olduğundan tek V_T'li kitap dalgalılık formülleri "
+                "uygulanmaz; yalnızca sayısal sonuç verilir.",
+            )
+        elif abs(fi.v_peak) <= 1e-9:
+            s6.add("note", "Diyotlar iletime geçmediğinden kitap dalgalılık formülü uygulanmaz.")
+        else:
+            s6.add(
+                "note",
+                "Kitap formülü V_r ≥ |V_O,tepe| verdiğinden (f_r·R_L·C ≤ 1) yaklaşık formüller "
+                "geçersizdir; yalnızca sayısal sonuç verilir.",
+            )
+    s6.add(
+        "note",
+        "Ders notlarında tepe değer V_T, doğrultulmuş tepe değer V_D ile gösterilir; "
+        "bu programda V_T diyotun eşik gerilimi olduğundan V_m ve V_O,tepe kullanılır.",
+    )
+    s6.add("result", f"V_r = {_volts(fi.v_r)}")
+    sections.append(s6)
+
+    # ── 7. Ortalama (DC) Değer ──
+    s7 = _Sec("Ortalama (DC) Değer")
+    s7.add("text", "Kararlı hâlde bir periyot üzerinden sayısal ortalama (DC) çıkış gerilimi:")
+    s7.add("math", f"V_DC (sayısal) = {_volts(fi.v_dc)}")
+    if fi.book is not None:
+        s7.add(
+            "math",
+            f"V_DC (kitap) = (1 {MINUS} 1/(2·f_r·R_L·C))·V_O,tepe = {_volts(fi.book.v_dc)}",
+        )
+    s7.add("result", f"V_DC = {_volts(fi.v_dc)}")
+    sections.append(s7)
+
+    # ── 8. Çıkış Dalga Şekli ──
+    s8 = _Sec("Çıkış Dalga Şekli")
+    s8.add(
+        "text",
+        f"Çıkış gerilimi kararlı hâlde {_volts(fi.v_min)} ile {_volts(fi.v_max)} arasında dalgalanır "
+        f"(V_r = {_volts(fi.v_r)}, V_DC = {_volts(fi.v_dc)}); her tepede {cap.id} dolar, arada "
+        f"{load.id} üzerinden üstel olarak boşalır.",
+    )
+    sections.append(s8)
+
+    return [s.build() for s in sections if s.blocks]
+
+
 def build_waveform_sections(analysis) -> List[ExplanationSection]:
     """WaveformAnalysis → kitap sırasıyla Türkçe ExplanationSection listesi."""
     setup = analysis.setup
     if setup.clamper is not None and analysis.summary.clamper is not None:
         return _build_clamper_sections(analysis)
+    if setup.filter is not None and analysis.summary.filter is not None:
+        return _build_filter_sections(analysis)
     sm = analysis.summary
     sections: List[_Sec] = []
 

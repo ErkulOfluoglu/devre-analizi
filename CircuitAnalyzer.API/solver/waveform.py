@@ -21,6 +21,7 @@ from models.response import (
     AnalysisResults, DiodeResult, ElementCurrent, NodeVoltage, ProbeResult,
     WaveformBookFormula, WaveformClamperCheck, WaveformClamperInfo,
     WaveformDiodeInterval, WaveformDiodeTrace,
+    WaveformFilterBook, WaveformFilterInfo,
     WaveformSquareLevel, WaveformSummary,
 )
 from parser.netlist_parser import (
@@ -39,6 +40,10 @@ TOTAL_SAMPLES = SAMPLES_PER_PERIOD * NUM_PERIODS  # 400
 
 WAVEFORM_NO_DIODE_REASON = "Dalga Şekli yöntemi diyotlu devreler içindir"
 WAVEFORM_ONLY_SOURCE_REASON = "Kare/üçgen dalga kaynağı yalnızca 'Dalga Şekli' yöntemiyle çözülür."
+FILTER_TOPOLOGY_REASON = (
+    "Kondansatörlü filtre şimdilik yalnızca yarım dalga, köprü ve orta uçlu doğrultucunun "
+    "çıkışında, yük direncine paralel tek kondansatörle çözülür."
+)
 
 _TIME_SOURCES = (
     ElementType.AC_SOURCE_SINE,
@@ -114,6 +119,16 @@ def pick_frequency(src: ParsedElement, frequency: Optional[float]) -> Tuple[floa
 
 
 @dataclass
+class FilterSetup:
+    """Doğrulanmış kondansatör filtreli doğrultucu kurulumu."""
+    capacitor: ParsedElement
+    load: ParsedElement
+    pattern: str                                           # "HALF_WAVE" | "BRIDGE" | "CENTER_TAP"
+    ct_diodes: Optional[Tuple[ParsedElement, ParsedElement]] = None
+    diff_thresholds: bool = False
+
+
+@dataclass
 class WaveformSetup:
     """Doğrulanmış Dalga Şekli devre kurulumu."""
     source: ParsedElement
@@ -131,6 +146,7 @@ class WaveformSetup:
     v1: float = 0.0
     v2: float = 0.0
     clamper: Optional[ClamperSetup] = None
+    filter: Optional[FilterSetup] = None
     # Orta uçlu trafo sekonderinin alt yarısı (c → b); tek kaynaklı devrede None
     center_tap_lower: Optional[ParsedElement] = None
 
@@ -178,6 +194,7 @@ class WaveformAnalysis:
     clamper_v_in_off: float = 0.0
     center_tap_diodes: Optional[Tuple[ParsedElement, ParsedElement]] = None  # (d_a, d_b)
     center_tap_diff_thresholds: bool = False   # farklı eşik gerilimleri (ör. Si + Ge) → kitap formülü yok
+    filter_i_d_peak: float = 0.0               # şarj başlangıcındaki tepe diyot akımı (i_R + C·dv/dt)
 
 
 # ═══════════════════════════════════════════════════════
@@ -418,6 +435,60 @@ def _detect_clamper(
     ), ""
 
 
+def _detect_filter(
+    parsed: ParsedCircuit,
+    frequency: Optional[float],
+    waveform_output: Optional[str],
+    diodes: List[ParsedElement],
+    cap: ParsedElement,
+    load: ParsedElement,
+) -> Tuple[Optional[WaveformSetup], str]:
+    """
+    Yük direncine paralel tek (varikap olmayan) kondansatör içeren devreyi filtre
+    kapısından geçirir. Kondansatör çıkarıldığında devre tanınan bir doğrultucu
+    (yarım dalga, köprü veya orta uçlu) değilse ya da arada seri R/L gibi ek eleman
+    varsa Türkçe filtre gerekçesiyle reddeder.
+    """
+    if not math.isfinite(cap.value) or cap.value <= 0.0:
+        return None, f"{cap.id} kondansatörünün sığası sıfırdan büyük olmalıdır"
+    if not math.isfinite(load.value) or load.value <= 0.0:
+        return None, f"{load.id} direncinin değeri sıfırdan büyük olmalıdır"
+
+    without_cap = copy.copy(parsed)
+    without_cap.elements = [e for e in parsed.elements if e.id != cap.id]
+
+    time_srcs = [e for e in without_cap.elements if e.element_type in _TIME_SOURCES]
+    if not time_srcs:
+        # Saf DC diyotlu devrede NODAL-DC geri dönüşü bozulmasın diye standart kaynak mesajını ver
+        return None, (
+            "devrede zamanla değişen (sinüs, kare veya üçgen) gerilim kaynağı yok; "
+            "Dalga Şekli yöntemi bir AC/kare/üçgen gerilim kaynağı gerektirir"
+        )
+
+    if len(diodes) > MAX_DIODES:
+        return None, FILTER_TOPOLOGY_REASON
+    for e in without_cap.elements:
+        if e.element_type not in _ALLOWED_ELEMENTS:
+            return None, FILTER_TOPOLOGY_REASON
+
+    base_setup, base_reason = detect_waveform_circuit(without_cap, frequency, load.id)
+    if base_setup is None:
+        return None, base_reason
+
+    pattern, _, ct_diodes, diff_th = _recognize_rectifier_topology(base_setup)
+    if pattern is None:
+        return None, FILTER_TOPOLOGY_REASON
+
+    base_setup.filter = FilterSetup(
+        capacitor=cap,
+        load=load,
+        pattern=pattern,
+        ct_diodes=ct_diodes,
+        diff_thresholds=diff_th,
+    )
+    return base_setup, ""
+
+
 def detect_waveform_circuit(
     parsed: ParsedCircuit,
     frequency: Optional[float] = None,
@@ -433,9 +504,41 @@ def detect_waveform_circuit(
     if any(d.params.get("model") == "PHOTO" for d in diodes):
         return None, "Foto diyot şimdilik yalnızca DC devrelerde çözülür."
 
-    # Kondansatörlü devreler yalnızca kitap kenetleme (clamper) kapısından geçer;
-    # kondansatörsüz devreler Faz 4c-1 davranışını birebir korur.
-    if any(e.element_type == ElementType.CAPACITOR for e in parsed.elements):
+    # Kondansatörlü devreler: tek (varikap olmayan) kondansatör çıkış yük direncine paralel
+    # bağlıysa filtre kapısına, diğer tüm yerleşimler mevcut kenetleme (clamper) kapısına gider.
+    caps = [e for e in parsed.elements if e.element_type == ElementType.CAPACITOR]
+    if caps:
+        if len(caps) == 1 and not caps[0].params.get("varicap"):
+            cap = caps[0]
+            c_nodes = {cap.node_positive, cap.node_negative}
+            if len(c_nodes) == 2:
+                resistors = [e for e in parsed.elements if e.element_type == ElementType.RESISTOR]
+                wanted = (waveform_output or "").strip()
+                if wanted:
+                    out_cand = next(
+                        (
+                            e for e in parsed.elements
+                            if not is_center_tap_lower(e) and e.id.upper() == wanted.upper()
+                        ),
+                        None,
+                    )
+                    load_cand = (
+                        out_cand
+                        if (
+                            out_cand is not None
+                            and out_cand.element_type == ElementType.RESISTOR
+                            and {out_cand.node_positive, out_cand.node_negative} == c_nodes
+                        )
+                        else None
+                    )
+                else:
+                    parallel_res = [
+                        r for r in resistors
+                        if {r.node_positive, r.node_negative} == c_nodes
+                    ]
+                    load_cand = parallel_res[-1] if parallel_res else None
+                if load_cand is not None:
+                    return _detect_filter(parsed, frequency, waveform_output, diodes, cap, load_cand)
         return _detect_clamper(parsed, frequency, waveform_output, diodes)
 
     if len(diodes) > MAX_DIODES:
@@ -709,32 +812,33 @@ class _FastSampler:
 #  TOPOLOJİ TANIMA (YARIM DALGA / KÖPRÜ DOĞRULTUCU)
 # ═══════════════════════════════════════════════════════
 
-def _recognize_rectifier(
-    setup: WaveformSetup, v_out_max: float, v_out_min: float,
+def _recognize_rectifier_topology(
+    setup: WaveformSetup,
 ) -> Tuple[
     Optional[str],
     bool,
-    Optional[WaveformBookFormula],
     Optional[Tuple[ParsedElement, ParsedElement]],
     bool,
 ]:
     """
-    Yalnızca SINE (ofsetsiz), DC kaynaksız, tek yüklü devrelerde kitap doğrultucu topolojilerini
+    Kaynak dalga biçiminden bağımsız olarak DC kaynaksız, tek yüklü doğrultucu topolojilerini
     (orta uçlu tam dalga, yarım dalga, köprü tam dalga) bağlanışa göre tanır.
+    Dönüş: (pattern, orientation_positive, ct_diodes, diff_thresholds).
     """
-    if setup.shape != "SINE" or abs(setup.offset) > 1e-12:
-        return None, True, None, None, False
     if setup.dc_sources or len(setup.resistors) != 1:
-        return None, True, None, None, False
+        return None, True, None, False
     load = setup.resistors[0]
     if setup.output_elem.id != load.id:
-        return None, True, None, None, False
+        return None, True, None, False
+    if any(d.params["model"] not in _CLAMPER_DIODE_MODELS for d in setup.diodes):
+        return None, True, None, False
 
-    v_m = setup.amplitude
     src = setup.source
     r_nodes = {load.node_positive, load.node_negative}
+    vts = {round(float(d.params["v_t"]), 9) for d in setup.diodes}
+    diff_th = len(vts) != 1
 
-    # 0. Orta uçlu tam dalga doğrultucu (yarım dalga ve köprüden önce; orta ucun 0 olması şart değil):
+    # 0. Orta uçlu tam dalga doğrultucu (orta ucun 0 olması şart değil):
     #    a ve b uçlarında birer diyot tek çıkış düğümü y'de birleşir, yük y ile orta uç c arasındadır.
     if setup.is_center_tap and len(setup.diodes) == 2:
         a = src.node_positive
@@ -755,75 +859,21 @@ def _recognize_rectifier(
                     d_a, d_b = pair
                     both_to_y = d_a.node_negative == y and d_b.node_negative == y
                     both_from_y = d_a.node_positive == y and d_b.node_positive == y
-                    models_ok = (
-                        d_a.params["model"] in _CLAMPER_DIODE_MODELS
-                        and d_b.params["model"] in _CLAMPER_DIODE_MODELS
-                    )
-                    if (both_to_y or both_from_y) and models_ok:
-                        vt_a = float(d_a.params["v_t"])
-                        vt_b = float(d_b.params["v_t"])
-                        has_out = max(abs(v_out_max), abs(v_out_min)) > 1e-12
-                        positive = (v_out_max >= abs(v_out_min)) if has_out else both_to_y
-                        if abs(vt_a - vt_b) > 1e-9:
-                            # Farklı eşik gerilimleri (ör. Si + Ge): tek V_T'li kitap formülü uygulanmaz
-                            return "CENTER_TAP", positive, None, (d_a, d_b), True
-                        v_t = vt_a
-                        if v_m <= v_t + V_TOL:
-                            return "CENTER_TAP", both_to_y, None, (d_a, d_b), False
-                        sign = 1.0 if positive else -1.0
-                        val = sign * 0.636 * (v_m - v_t)
-                        prefix = "" if positive else MINUS
-                        if v_t == 0.0:
-                            text = f"V_DC = {prefix}0,636·V_m = {prefix}0,636·{eng(v_m, 'V')} = {eng(val, 'V')}"
-                        else:
-                            text = (
-                                f"V_DC = {prefix}0,636·(V_m {MINUS} V_T) = "
-                                f"{prefix}0,636·({eng(v_m, 'V')} {MINUS} {_volts(v_t)}) = {eng(val, 'V')}"
-                            )
-                        return "CENTER_TAP", positive, WaveformBookFormula(
-                            name="Tam dalga (orta uçlu) doğrultucu",
-                            text=text,
-                            value=_sig_round(val, 6),
-                        ), (d_a, d_b), False
+                    if both_to_y or both_from_y:
+                        return "CENTER_TAP", both_to_y, (d_a, d_b), diff_th
 
-    models = {d.params["model"] for d in setup.diodes}
-    if len(models) != 1:
-        return None, True, None, None, False
-    model = next(iter(models))
-    if model not in _CLAMPER_DIODE_MODELS:
-        return None, True, None, None, False
-    # Aynı modelde farklı VF verilmiş olabilir (ör. kırmızı/mavi LED veya iki özel diyot)
-    vts = {round(float(d.params["v_t"]), 9) for d in setup.diodes}
-    if len(vts) != 1:
-        return None, True, None, None, False
-
-    v_t = float(setup.diodes[0].params["v_t"])
     s_nodes = {src.node_positive, src.node_negative}
 
     # 1. Yarım dalga doğrultucu: 1 diyot, kaynak ve yük GND'ye bağlı, diyot arada seri
+    #    (orta uçlu trafoda alt diyot çıkarılmışsa kalan tek diyotlu yarı da yarım dalga sayılır)
     if len(setup.diodes) == 1 and "0" in s_nodes and "0" in r_nodes:
         a = src.node_negative if src.node_positive == "0" else src.node_positive
         b = load.node_negative if load.node_positive == "0" else load.node_positive
         d = setup.diodes[0]
         if a != "0" and b != "0" and a != b and {d.node_positive, d.node_negative} == {a, b}:
-            if v_m <= v_t + V_TOL:
-                return "HALF_WAVE", True, None, None, False
-            positive = v_out_max >= abs(v_out_min)
-            sign = 1.0 if positive else -1.0
-            val = sign * 0.318 * (v_m - v_t)
-            prefix = "" if positive else MINUS
-            if v_t == 0.0:
-                text = f"V_DC = {prefix}0,318·V_m = {prefix}0,318·{eng(v_m, 'V')} = {eng(val, 'V')}"
-            else:
-                text = (
-                    f"V_DC = {prefix}0,318·(V_m {MINUS} V_T) = "
-                    f"{prefix}0,318·({eng(v_m, 'V')} {MINUS} {_volts(v_t)}) = {eng(val, 'V')}"
-                )
-            return "HALF_WAVE", positive, WaveformBookFormula(
-                name="Yarım dalga doğrultucu", text=text, value=_sig_round(val, 6),
-            ), None, False
+            return "HALF_WAVE", d.node_negative == b, None, False
 
-    # 2. Tam dalga (köprü) doğrultucu: 4 özdeş diyot, 4 ayrı düğüm {a, b, p, n}
+    # 2. Tam dalga (köprü) doğrultucu: 4 diyot, 4 ayrı düğüm {a, b, p, n}
     if not setup.is_center_tap and len(setup.diodes) == 4:
         a, b = src.node_positive, src.node_negative
         p, n = load.node_positive, load.node_negative
@@ -833,24 +883,97 @@ def _recognize_rectifier(
             neg_bridge = {(p, a), (p, b), (a, n), (b, n)}
             edge_set = set(edges)
             if len(edge_set) == 4 and (edge_set == pos_bridge or edge_set == neg_bridge):
-                if v_m <= 2.0 * v_t + V_TOL:
-                    return "BRIDGE", edge_set == pos_bridge, None, None, False
-                positive = v_out_max >= abs(v_out_min)
-                sign = 1.0 if positive else -1.0
-                val = sign * 0.636 * (v_m - 2.0 * v_t)
-                prefix = "" if positive else MINUS
-                if v_t == 0.0:
-                    text = f"V_DC = {prefix}0,636·V_m = {prefix}0,636·{eng(v_m, 'V')} = {eng(val, 'V')}"
-                else:
-                    text = (
-                        f"V_DC = {prefix}0,636·(V_m {MINUS} 2·V_T) = "
-                        f"{prefix}0,636·({eng(v_m, 'V')} {MINUS} 2·{_volts(v_t)}) = {eng(val, 'V')}"
-                    )
-                return "BRIDGE", positive, WaveformBookFormula(
-                    name="Tam dalga (köprü) doğrultucu", text=text, value=_sig_round(val, 6),
-                ), None, False
+                return "BRIDGE", edge_set == pos_bridge, None, diff_th
 
-    return None, True, None, None, False
+    return None, True, None, False
+
+
+def _recognize_rectifier(
+    setup: WaveformSetup, v_out_max: float, v_out_min: float,
+) -> Tuple[
+    Optional[str],
+    bool,
+    Optional[WaveformBookFormula],
+    Optional[Tuple[ParsedElement, ParsedElement]],
+    bool,
+]:
+    """
+    Yalnızca SINE (ofsetsiz), DC kaynaksız, tek yüklü devrelerde kitap doğrultucu topolojilerini
+    (orta uçlu tam dalga, yarım dalga, köprü tam dalga) bağlanışa göre tanır.
+    """
+    if setup.shape != "SINE" or abs(setup.offset) > 1e-12:
+        return None, True, None, None, False
+
+    pattern, orient_pos, ct_diodes, diff_th = _recognize_rectifier_topology(setup)
+    if pattern is None:
+        return None, True, None, None, False
+
+    v_m = setup.amplitude
+    has_out = max(abs(v_out_max), abs(v_out_min)) > 1e-12
+    positive = (v_out_max >= abs(v_out_min)) if has_out else orient_pos
+
+    if pattern == "CENTER_TAP":
+        if diff_th:
+            # Farklı eşik gerilimleri (ör. Si + Ge): tek V_T'li kitap formülü uygulanmaz
+            return "CENTER_TAP", positive, None, ct_diodes, True
+        v_t = float(setup.diodes[0].params["v_t"])
+        if v_m <= v_t + V_TOL:
+            return "CENTER_TAP", orient_pos, None, ct_diodes, False
+        sign = 1.0 if positive else -1.0
+        val = sign * 0.636 * (v_m - v_t)
+        prefix = "" if positive else MINUS
+        if v_t == 0.0:
+            text = f"V_DC = {prefix}0,636·V_m = {prefix}0,636·{eng(v_m, 'V')} = {eng(val, 'V')}"
+        else:
+            text = (
+                f"V_DC = {prefix}0,636·(V_m {MINUS} V_T) = "
+                f"{prefix}0,636·({eng(v_m, 'V')} {MINUS} {_volts(v_t)}) = {eng(val, 'V')}"
+            )
+        return "CENTER_TAP", positive, WaveformBookFormula(
+            name="Tam dalga (orta uçlu) doğrultucu",
+            text=text,
+            value=_sig_round(val, 6),
+        ), ct_diodes, False
+
+    # Yarım dalga ve köprüde filtresiz kitap tanımayı önceki davranışla aynı tut: tek model + tek V_T
+    models = {d.params["model"] for d in setup.diodes}
+    if len(models) != 1 or diff_th:
+        return None, True, None, None, False
+    v_t = float(setup.diodes[0].params["v_t"])
+
+    if pattern == "HALF_WAVE":
+        if v_m <= v_t + V_TOL:
+            return "HALF_WAVE", True, None, None, False
+        sign = 1.0 if positive else -1.0
+        val = sign * 0.318 * (v_m - v_t)
+        prefix = "" if positive else MINUS
+        if v_t == 0.0:
+            text = f"V_DC = {prefix}0,318·V_m = {prefix}0,318·{eng(v_m, 'V')} = {eng(val, 'V')}"
+        else:
+            text = (
+                f"V_DC = {prefix}0,318·(V_m {MINUS} V_T) = "
+                f"{prefix}0,318·({eng(v_m, 'V')} {MINUS} {_volts(v_t)}) = {eng(val, 'V')}"
+            )
+        return "HALF_WAVE", positive, WaveformBookFormula(
+            name="Yarım dalga doğrultucu", text=text, value=_sig_round(val, 6),
+        ), None, False
+
+    # pattern == "BRIDGE"
+    if v_m <= 2.0 * v_t + V_TOL:
+        return "BRIDGE", orient_pos, None, None, False
+    sign = 1.0 if positive else -1.0
+    val = sign * 0.636 * (v_m - 2.0 * v_t)
+    prefix = "" if positive else MINUS
+    if v_t == 0.0:
+        text = f"V_DC = {prefix}0,636·V_m = {prefix}0,636·{eng(v_m, 'V')} = {eng(val, 'V')}"
+    else:
+        text = (
+            f"V_DC = {prefix}0,636·(V_m {MINUS} 2·V_T) = "
+            f"{prefix}0,636·({eng(v_m, 'V')} {MINUS} 2·{_volts(v_t)}) = {eng(val, 'V')}"
+        )
+    return "BRIDGE", positive, WaveformBookFormula(
+        name="Tam dalga (köprü) doğrultucu", text=text, value=_sig_round(val, 6),
+    ), None, False
 
 
 # ═══════════════════════════════════════════════════════
@@ -914,8 +1037,11 @@ def _path_threshold(
         v_t = float(d.params["v_t"])
         return v_t, f"V_T = {_volts(v_t)} ({d.id})"
     if pattern == "BRIDGE":
-        v_t = float(setup.diodes[0].params["v_t"])
-        return 2.0 * v_t, f"2·V_T = 2·{_volts(v_t)} = {_volts(2.0 * v_t)} (her alternansta 2 diyot seri)"
+        vts = {round(float(d.params["v_t"]), 9) for d in setup.diodes}
+        if len(vts) == 1:
+            v_t = float(setup.diodes[0].params["v_t"])
+            return 2.0 * v_t, f"2·V_T = 2·{_volts(v_t)} = {_volts(2.0 * v_t)} (her alternansta 2 diyot seri)"
+        return None, None
 
     # Tek seri çevre: pozitif (ya da negatif) tepede iletimde olan diyotlar + karşı koyan DC kaynaklar
     active_pt = pos_peak if _any_conducting(pos_peak) else neg_peak
@@ -1307,6 +1433,544 @@ def _solve_clamper(
     return results, [], []
 
 
+def _solve_filter(
+    parsed: ParsedCircuit,
+    setup: WaveformSetup,
+    target_probes,
+    warnings: List[str],
+):
+    """
+    Kondansatör filtreli doğrultucu (yarım dalga, köprü, orta uçlu) için kapalı biçimli
+    çözüm. Kondansatör açıkken elde edilen doğrultulmuş çıkış v_rect(t) üzerinde iletim
+    bitişi (t_off: i_D = i_R + C·dv/dt = 0) ve yeniden iletim başlangıcı (t_on: v_rect =
+    v_off·exp(−(t−t_off)/(R_L·C))) kök bulmayla (< 1e-6 V hata) bulunur. İlk periyot
+    ısınma (v_C(0) = 0), sonraki iki periyot kararlı hâl penceresi olarak üretilir.
+    """
+    from explainer.waveform_narrative import build_waveform_sections
+    from solver.circuit_solver import UNSOLVABLE_PREFIX, _scrub_center_tap_output
+
+    fsetup = setup.filter
+    assert fsetup is not None
+    cap = fsetup.capacitor
+    load = fsetup.load
+    c_val = float(cap.value)
+    r_l = float(load.value)
+    tau = r_l * c_val
+    T = setup.period
+    t_total = NUM_PERIODS * T
+
+    # Kondansatör çıkarılmış doğrultucu üzerinde hızlı tarayıcı (gerçek C-açık v_rect(t))
+    without_cap = copy.copy(parsed)
+    without_cap.elements = [e for e in parsed.elements if e.id != cap.id]
+    sampler = _FastSampler(without_cap, setup)
+
+    try:
+        if setup.shape == "SQUARE":
+            p1 = sampler.solve_at(setup.v1)
+            p2 = sampler.solve_at(setup.v2)
+            pos_peak = p1 if setup.v1 >= setup.v2 else p2
+            neg_peak = p2 if setup.v1 >= setup.v2 else p1
+            probe_vs = [p1.v_out, p2.v_out]
+        else:
+            pos_peak = sampler.solve_at(setup.offset + setup.amplitude)
+            neg_peak = sampler.solve_at(setup.offset - setup.amplitude)
+            probe_vs = [pos_peak.v_out, neg_peak.v_out]
+    except DiodeUnsolvable as e:
+        return _unsolvable(str(e))
+
+    raw_max = max(probe_vs)
+    raw_min = min(probe_vs)
+    _, orient_pos, _, _ = _recognize_rectifier_topology(setup)
+    has_out = max(abs(raw_max), abs(raw_min)) > 1e-12
+    positive = (raw_max >= abs(raw_min)) if has_out else orient_pos
+    pol = 1.0 if positive else -1.0
+    u_peak = max(0.0, raw_max if positive else -raw_min)
+
+    # Tanınan doğrultucularda (DC kaynaksız, tek yüklü) v_rect(v_in) her yarıda sabit diyot
+    # düşümlü parçalı doğrusaldır; ±V_test örnekleriyle düşümleri okuyup kök bulmayı hızlandır.
+    v_test = max(abs(pos_peak.v_in), abs(neg_peak.v_in), setup.amplitude, 100.0)
+    p_plus = sampler.solve_at(v_test)
+    p_minus = sampler.solve_at(-v_test)
+    u_plus_t = pol * p_plus.v_out
+    u_minus_t = pol * p_minus.v_out
+    drop_pos: Optional[float] = (v_test - u_plus_t) if u_plus_t > 1e-9 else None
+    drop_neg: Optional[float] = (v_test - u_minus_t) if u_minus_t > 1e-9 else None
+
+    def _fast_u_vin(vin: float) -> float:
+        if vin >= 0.0:
+            return max(0.0, vin - drop_pos) if drop_pos is not None else 0.0
+        return max(0.0, -vin - drop_neg) if drop_neg is not None else 0.0
+
+    use_fast_u = (
+        abs(_fast_u_vin(pos_peak.v_in) - max(0.0, pol * pos_peak.v_out)) < 1e-6
+        and abs(_fast_u_vin(neg_peak.v_in) - max(0.0, pol * neg_peak.v_out)) < 1e-6
+    )
+
+    def eval_u(t: float) -> float:
+        vin = eval_source(setup, t)
+        if use_fast_u:
+            return _fast_u_vin(vin)
+        return max(0.0, pol * sampler.solve_at(vin).v_out)
+
+    # Periyot içi taban ızgara: tüm çizim örnekleri + kesin tepe/köşe/sıfır geçiş noktaları
+    pts = {k * T / SAMPLES_PER_PERIOD for k in range(SAMPLES_PER_PERIOD + 1)}
+    if setup.shape == "SINE":
+        phi = math.radians(setup.phase_deg)
+        w = 2.0 * math.pi * setup.frequency
+        for m in range(-2, 6):
+            for ang in (0.5 * math.pi + m * math.pi, m * math.pi):
+                tp = (ang - phi) / w
+                if 0.0 < tp < T:
+                    pts.add(tp)
+    elif setup.shape == "TRIANGLE":
+        pts.update([0.25 * T, 0.75 * T])
+    elif setup.shape == "SQUARE":
+        pts.update([0.5 * T])
+    grid = sorted(pts)
+
+    eps = 1e-7 * T
+
+    def h_right(t: float, t_max: float) -> float:
+        """Sağ taraftan i_D / C = u'(t+) + u(t)/τ."""
+        dt_h = min(eps, 0.25 * (t_max - t))
+        if dt_h <= 0.0:
+            return 0.0
+        u0 = eval_u(t)
+        u1 = eval_u(t + dt_h)
+        return (u1 - u0) / dt_h + u0 / tau
+
+    def h_left(t: float, t_min: float) -> float:
+        """Sol taraftan i_D / C = u'(t−) + u(t)/τ."""
+        dt_h = min(eps, 0.25 * (t - t_min))
+        if dt_h <= 0.0:
+            return 0.0
+        u0 = eval_u(t - dt_h)
+        u1 = eval_u(t)
+        return (u1 - u0) / dt_h + u1 / tau
+
+    def h_mid(t: float, t_min: float, t_max: float) -> float:
+        """Merkezî farkla i_D / C = u'(t) + u(t)/τ."""
+        dt_h = min(eps, 0.25 * (t - t_min), 0.25 * (t_max - t))
+        if dt_h <= 0.0:
+            return 0.0
+        u_m = eval_u(t - dt_h)
+        u_0 = eval_u(t)
+        u_p = eval_u(t + dt_h)
+        return (u_p - u_m) / (2.0 * dt_h) + u_0 / tau
+
+    # Her parça: (kind, t0, t1, t_off, v_off, u_const)
+    # kind ∈ {"CHARGE", "DECAY", "OFF_ZERO"}
+    segments: List[Tuple[str, float, float, float, float, float]] = []
+
+    if u_peak <= 1e-12:
+        segments.append(("OFF_ZERO", 0.0, 3.0 * T, 0.0, 0.0, 0.0))
+    else:
+        state = "OFF_ZERO"
+        t_off_cur = 0.0
+        v_off_cur = 0.0
+        v_prev = 0.0  # kare dalgada aralık sonundaki kesin gerilim
+
+        def process_interval(ta: float, tb: float, depth: int = 0) -> None:
+            nonlocal state, t_off_cur, v_off_cur, v_prev
+            if tb - ta <= 1e-15 * T or depth > 6:
+                return
+
+            if setup.shape == "SQUARE":
+                u_const = eval_u(0.5 * (ta + tb))
+                v_start = v_prev
+                if u_const >= v_start - 1e-12:
+                    if u_const > 1e-12:
+                        state = "CHARGE"
+                        segments.append(("CHARGE", ta, tb, 0.0, 0.0, u_const))
+                        v_prev = u_const
+                    else:
+                        state = "OFF_ZERO"
+                        segments.append(("OFF_ZERO", ta, tb, 0.0, 0.0, 0.0))
+                        v_prev = 0.0
+                else:
+                    t_off_cur, v_off_cur = ta, v_start
+                    v_end = v_start * math.exp(-(tb - ta) / tau)
+                    if u_const > 1e-12 and v_end < u_const:
+                        t_hit = ta + tau * math.log(v_start / u_const)
+                        segments.append(("DECAY", ta, t_hit, t_off_cur, v_off_cur, 0.0))
+                        state = "CHARGE"
+                        segments.append(("CHARGE", t_hit, tb, 0.0, 0.0, u_const))
+                        v_prev = u_const
+                    else:
+                        state = "DECAY"
+                        segments.append(("DECAY", ta, tb, t_off_cur, v_off_cur, 0.0))
+                        v_prev = v_end
+                return
+
+            ua = eval_u(ta)
+            ub = eval_u(tb)
+
+            if state == "OFF_ZERO":
+                if ua <= 1e-12 and ub <= 1e-12:
+                    segments.append(("OFF_ZERO", ta, tb, 0.0, 0.0, 0.0))
+                    return
+                if ua > 1e-12:
+                    state = "CHARGE"
+                    process_interval(ta, tb, depth + 1)
+                    return
+                lo, hi = ta, tb
+                for _ in range(52):
+                    mid = 0.5 * (lo + hi)
+                    if eval_u(mid) <= 1e-12:
+                        lo = mid
+                    else:
+                        hi = mid
+                t_on = hi
+                segments.append(("OFF_ZERO", ta, t_on, 0.0, 0.0, 0.0))
+                state = "CHARGE"
+                process_interval(t_on, tb, depth + 1)
+                return
+
+            if state == "DECAY":
+                da = v_off_cur * math.exp(-(ta - t_off_cur) / tau)
+                db = v_off_cur * math.exp(-(tb - t_off_cur) / tau)
+                if da <= 1e-15 and ua <= 1e-12 and ub <= 1e-12:
+                    state = "OFF_ZERO"
+                    segments.append(("OFF_ZERO", ta, tb, 0.0, 0.0, 0.0))
+                    return
+                if ub < db - 1e-15 or ub <= 1e-12:
+                    segments.append(("DECAY", ta, tb, t_off_cur, v_off_cur, 0.0))
+                    return
+                if ua >= da:
+                    state = "CHARGE"
+                    process_interval(ta, tb, depth + 1)
+                    return
+                # Yeniden iletim başlangıcı t_on: u(t) = v_off·exp(−(t−t_off)/τ) kök bulma
+                lo, hi = ta, tb
+                for _ in range(55):
+                    mid = 0.5 * (lo + hi)
+                    dm = v_off_cur * math.exp(-(mid - t_off_cur) / tau)
+                    if eval_u(mid) < dm:
+                        lo = mid
+                    else:
+                        hi = mid
+                t_on = 0.5 * (lo + hi)
+                segments.append(("DECAY", ta, t_on, t_off_cur, v_off_cur, 0.0))
+                state = "CHARGE"
+                process_interval(t_on, tb, depth + 1)
+                return
+
+            # state == "CHARGE"
+            if ua <= 1e-12 and ub <= 1e-12:
+                state = "OFF_ZERO"
+                segments.append(("OFF_ZERO", ta, tb, 0.0, 0.0, 0.0))
+                return
+            if h_right(ta, tb) < 0.0:
+                t_off_cur, v_off_cur = ta, ua
+                state = "DECAY"
+                process_interval(ta, tb, depth + 1)
+                return
+            if ub <= 1e-12:
+                # Küçük sığada (ör. 1 nF) u bu aralıkta sıfıra iner; önce t_z, sonra t_off bulunur
+                lo, hi = ta, tb
+                for _ in range(55):
+                    mid = 0.5 * (lo + hi)
+                    if eval_u(mid) > 1e-12:
+                        lo = mid
+                    else:
+                        hi = mid
+                t_z = lo
+                lo2, hi2 = ta, t_z
+                for _ in range(55):
+                    mid = 0.5 * (lo2 + hi2)
+                    if h_mid(mid, ta, t_z) > 0.0:
+                        lo2 = mid
+                    else:
+                        hi2 = mid
+                t_off = 0.5 * (lo2 + hi2)
+                segments.append(("CHARGE", ta, t_off, 0.0, 0.0, 0.0))
+                t_off_cur, v_off_cur = t_off, eval_u(t_off)
+                state = "DECAY"
+                process_interval(t_off, tb, depth + 1)
+                return
+            if h_left(tb, ta) < 0.0:
+                # İletim bitişi t_off: i_D = i_R + C·u'(t) = 0 kök bulma
+                lo, hi = ta, tb
+                for _ in range(55):
+                    mid = 0.5 * (lo + hi)
+                    if h_mid(mid, ta, tb) > 0.0:
+                        lo = mid
+                    else:
+                        hi = mid
+                t_off = 0.5 * (lo + hi)
+                segments.append(("CHARGE", ta, t_off, 0.0, 0.0, 0.0))
+                t_off_cur, v_off_cur = t_off, eval_u(t_off)
+                state = "DECAY"
+                process_interval(t_off, tb, depth + 1)
+                return
+            segments.append(("CHARGE", ta, tb, 0.0, 0.0, 0.0))
+
+        # 1 ısınma periyodu [0, T] + 2 kararlı hâl periyodu [T, 3T]
+        for p_idx in range(3):
+            base = p_idx * T
+            for idx_g in range(len(grid) - 1):
+                process_interval(base + grid[idx_g], base + grid[idx_g + 1])
+
+    # Kararlı hâl 1. periyodu [T, 2T]: kesin V_max, V_min, V_DC, iletim oranı ve tepe diyot akımı
+    area = 0.0
+    t_cond = 0.0
+    v_max_mag = 0.0
+    v_min_mag = float("inf")
+    i_d_peak = 0.0
+    for kind, t0, t1, toff, voff, u_const in segments:
+        if t1 <= T + 1e-14 * T or t0 >= 2.0 * T - 1e-14 * T:
+            continue
+        a = max(t0, T)
+        b = min(t1, 2.0 * T)
+        if b <= a:
+            continue
+        if kind == "OFF_ZERO":
+            v_min_mag = min(v_min_mag, 0.0)
+        elif kind == "DECAY":
+            va = voff * math.exp(-(a - toff) / tau)
+            vb = voff * math.exp(-(b - toff) / tau)
+            area += tau * (va - vb)
+            v_max_mag = max(v_max_mag, va, vb)
+            v_min_mag = min(v_min_mag, va, vb)
+        else:
+            t_cond += b - a
+            if setup.shape == "SQUARE":
+                area += u_const * (b - a)
+                v_max_mag = max(v_max_mag, u_const)
+                v_min_mag = min(v_min_mag, u_const)
+                i_d_peak = max(i_d_peak, u_const / r_l)
+            else:
+                # 4 alt şeritli Simpson integral (aralık ≤ T/200 olduğundan hata < 1e-12)
+                m_sub = 4
+                h_sub = (b - a) / m_sub
+                vals = [eval_u(a + j * h_sub) for j in range(m_sub + 1)]
+                v_max_mag = max(v_max_mag, *vals)
+                v_min_mag = min(v_min_mag, *vals)
+                area += (h_sub / 3.0) * (
+                    vals[0] + vals[-1] + 4.0 * sum(vals[1:-1:2]) + 2.0 * sum(vals[2:-1:2])
+                )
+                # Şarj akımı i_D = i_R + C·dv/dt = C·h(t) (köprüde iletimdeki her iki diyot bu akımı taşır)
+                i_d_start = c_val * max(0.0, h_right(a, b))
+                i_d_peak = max(i_d_peak, i_d_start)
+
+    if v_min_mag == float("inf"):
+        v_min_mag = 0.0
+
+    v_dc = pol * (area / T)
+    if positive:
+        v_max, v_min = v_max_mag, v_min_mag
+    else:
+        v_max, v_min = -v_min_mag, -v_max_mag
+    v_r = max(0.0, v_max - v_min)
+    rf = (v_r / abs(v_dc)) if abs(v_dc) > 1e-12 else 0.0
+    conduction_ratio = min(1.0, max(0.0, t_cond / T))
+
+    # Çizim penceresi: kararlı hâl [T, 3T] → t ∈ [0, 2T) (400 örnek)
+    ss_2t: List[Tuple[str, float, float, float, float, float]] = []
+    for kind, t0, t1, toff, voff, u_const in segments:
+        if t1 <= T + 1e-14 * T or t0 >= 3.0 * T - 1e-14 * T:
+            continue
+        a = max(t0, T) - T
+        b = min(t1, 3.0 * T) - T
+        if b - a > 1e-14 * T:
+            ss_2t.append((kind, a, b, toff - T, voff, u_const))
+
+    dt = T / SAMPLES_PER_PERIOD
+    ts = [k * dt for k in range(TOTAL_SAMPLES)]
+    v_ins: List[float] = []
+    v_outs: List[float] = []
+    seg_ptr = 0
+    for t in ts:
+        v_ins.append(_sig_round(eval_source(setup, t), 6))
+        while seg_ptr + 1 < len(ss_2t) and ss_2t[seg_ptr][2] <= t + 1e-14 * T:
+            seg_ptr += 1
+        if ss_2t:
+            kind, _, _, toff_s, voff_s, u_const_s = ss_2t[seg_ptr]
+            if kind == "OFF_ZERO":
+                y_val = 0.0
+            elif kind == "DECAY":
+                y_val = voff_s * math.exp(-(t - toff_s) / tau)
+            elif setup.shape == "SQUARE":
+                y_val = u_const_s
+            else:
+                y_val = eval_u(T + t)
+        else:
+            y_val = 0.0
+        v_outs.append(_sig_round(pol * y_val, 6))
+
+    # Diyot iletim aralıkları: yalnızca şarj (CHARGE) sırasında ve filtresiz taramada ON olan diyotlar ON
+    per_diode_raw: Dict[str, List[Tuple[float, float, str]]] = {d.id: [] for d in setup.diodes}
+    for kind, a, b, _, _, _ in ss_2t:
+        if kind == "CHARGE":
+            vin_mid = eval_source(setup, 0.5 * (a + b))
+            if use_fast_u:
+                st_map = p_plus.states if vin_mid >= 0.0 else p_minus.states
+            else:
+                st_map = sampler.solve_at(vin_mid).states
+            for d in setup.diodes:
+                st = "ON" if st_map.get(d.id) == "ON" else "OFF"
+                per_diode_raw[d.id].append((a, b, st))
+        else:
+            for d in setup.diodes:
+                per_diode_raw[d.id].append((a, b, "OFF"))
+
+    diode_traces: List[WaveformDiodeTrace] = []
+    for d in setup.diodes:
+        merged: List[Tuple[float, float, str]] = []
+        for a, b, st in per_diode_raw[d.id]:
+            if merged and merged[-1][2] == st:
+                merged[-1] = (merged[-1][0], b, st)
+            else:
+                merged.append((a, b, st))
+        if not merged:
+            merged = [(0.0, t_total, "OFF")]
+        intervals = [
+            WaveformDiodeInterval(
+                t_start=_sig_round(a, 6),
+                t_end=_sig_round(b, 6),
+                state=st,
+            )
+            for a, b, st in merged
+        ]
+        diode_traces.append(WaveformDiodeTrace(id=d.id, intervals=intervals))
+
+    # Ders notları (s. 275) yaklaşık formülleri: yalnızca ofsetsiz SINE ve tek eşikli diyotlarda
+    n_diodes = 2 if fsetup.pattern == "BRIDGE" else 1
+    f_r = setup.frequency if fsetup.pattern == "HALF_WAVE" else 2.0 * setup.frequency
+    v_peak_signed = pol * u_peak
+    if not fsetup.diff_thresholds:
+        drop = n_diodes * float(setup.diodes[0].params["v_t"])
+    else:
+        drop = max(0.0, setup.amplitude - u_peak)
+
+    book_info: Optional[WaveformFilterBook] = None
+    if (
+        setup.shape == "SINE"
+        and abs(setup.offset) <= 1e-12
+        and not fsetup.diff_thresholds
+        and u_peak > V_TOL
+    ):
+        ratio = 1.0 / (f_r * r_l * c_val)
+        if ratio < 1.0 - 1e-9:
+            b_vr = u_peak * ratio
+            b_vdc = (1.0 - 0.5 * ratio) * v_peak_signed
+            b_rf = b_vr / abs(b_vdc)
+            book_info = WaveformFilterBook(
+                v_r=_sig_round(b_vr, 6),
+                v_dc=_sig_round(b_vdc, 6),
+                rf=_sig_round(b_rf, 6),
+                ratio=_sig_round(ratio, 6),
+                within_10pct=ratio <= 0.10 + 1e-9,
+            )
+
+    filter_info = WaveformFilterInfo(
+        capacitor_id=cap.id,
+        load_id=load.id,
+        c=_sig_round(c_val, 6),
+        r_l=_sig_round(r_l, 6),
+        tau=_sig_round(tau, 6),
+        ripple_frequency=_sig_round(f_r, 6),
+        drop=_sig_round(drop, 6),
+        v_peak=_sig_round(v_peak_signed, 6),
+        v_max=_sig_round(v_max, 6),
+        v_min=_sig_round(v_min, 6),
+        v_r=_sig_round(v_r, 6),
+        v_dc=_sig_round(v_dc, 6),
+        rf=_sig_round(rf, 6),
+        conduction_ratio=_sig_round(conduction_ratio, 6),
+        book=book_info,
+    )
+
+    summary = WaveformSummary(
+        source_id=setup.source.id,
+        shape=setup.shape,
+        frequency=_sig_round(setup.frequency, 6),
+        period=_sig_round(T, 6),
+        output_id=load.id,
+        output_label=f"V_O ({load.id})",
+        t=[_sig_round(x, 6) for x in ts],
+        v_in=v_ins,
+        v_out=v_outs,
+        diodes=diode_traces,
+        v_out_max=_sig_round(v_max, 6),
+        v_out_min=_sig_round(v_min, 6),
+        v_dc_numeric=_sig_round(v_dc, 6),
+        book_formula=None,
+        conduction_angle_deg=None,
+        levels=None,
+        clamper=None,
+        filter=filter_info,
+    )
+
+    # Tuval anlık görüntüsü: tepe anında dv/dt = 0 → I_C = 0, I_D = I_R ve V_C = V_O,tepe
+    snap_peak = pos_peak if _any_conducting(pos_peak) or not _any_conducting(neg_peak) else neg_peak
+    peak_sources = {
+        setup.source.id: ParsedElement(
+            id=setup.source.id, element_type=ElementType.DC_SOURCE,
+            node_positive=setup.source.node_positive, node_negative=setup.source.node_negative,
+            value=snap_peak.v_in, params=dict(setup.source.params),
+        )
+    }
+    if setup.center_tap_lower is not None:
+        lo_ct = setup.center_tap_lower
+        peak_sources[lo_ct.id] = ParsedElement(
+            id=lo_ct.id, element_type=ElementType.DC_SOURCE,
+            node_positive=lo_ct.node_positive, node_negative=lo_ct.node_negative,
+            value=snap_peak.v_in, params=dict(lo_ct.params),
+        )
+    dc_peak_circuit = copy.copy(parsed)
+    dc_peak_circuit.elements = [peak_sources.get(e.id, e) for e in parsed.elements]
+    hidden_ct = {e.id for e in parsed.elements if is_center_tap_lower(e)}
+    if hidden_ct and dc_peak_circuit.probes:
+        dc_peak_circuit.probes = [
+            p for p in dc_peak_circuit.probes
+            if not (p.probe_type.upper() == "I" and p.target in hidden_ct)
+        ]
+    filtered_probes = (
+        [
+            p for p in target_probes
+            if not (str(getattr(p, "type", getattr(p, "probe_type", ""))).upper() == "I" and p.target in hidden_ct)
+        ]
+        if (target_probes and hidden_ct)
+        else target_probes
+    )
+    results, steps, errors = solve_with_diodes(
+        dc_peak_circuit, AnalysisMode.DC, None, AnalysisType.NODAL,
+        None, filtered_probes, warnings,
+    )
+    if any(m.startswith(UNSOLVABLE_PREFIX) for m in errors) or not results.node_voltages:
+        results = _numeric_peak_results(parsed, setup, snap_peak)
+        steps = []
+        errors = []
+    # Tepe anında dV/dt = 0 olduğundan filtre kondansatör akımı tam 0 A gösterilir
+    if cap.id in results.element_currents:
+        results.element_currents[cap.id].value = 0.0
+    else:
+        results.element_currents[cap.id] = ElementCurrent(
+            value=0.0, unit="A", direction=f"{cap.node_positive}→{cap.node_negative}",
+        )
+
+    path_th_v, path_th_expr = _path_threshold(setup, fsetup.pattern, pos_peak, neg_peak)
+    analysis = WaveformAnalysis(
+        setup=setup,
+        summary=summary,
+        pos_peak=pos_peak,
+        neg_peak=neg_peak,
+        pattern=fsetup.pattern,
+        pattern_positive=positive,
+        path_threshold_v=path_th_v,
+        path_threshold_expr=path_th_expr,
+        center_tap_diodes=fsetup.ct_diodes,
+        center_tap_diff_thresholds=fsetup.diff_thresholds,
+        filter_i_d_peak=i_d_peak,
+    )
+    results.waveform = summary
+    results.explanation = build_waveform_sections(analysis)
+    results.practice = []
+    _scrub_center_tap_output(parsed, results, steps, errors, warnings)
+    return results, steps, errors
+
+
 def solve_waveform(
     parsed: ParsedCircuit,
     mode: AnalysisMode,
@@ -1342,6 +2006,11 @@ def solve_waveform(
     _, freq_note = pick_frequency(setup.source, frequency)
     if setup.clamper is not None:
         results, steps, errors = _solve_clamper(parsed, setup, target_probes)
+        if freq_note and results.waveform is not None:
+            errors.append(freq_note)
+        return results, steps, errors
+    if setup.filter is not None:
+        results, steps, errors = _solve_filter(parsed, setup, target_probes, warnings)
         if freq_note and results.waveform is not None:
             errors.append(freq_note)
         return results, steps, errors

@@ -228,6 +228,32 @@ namespace CircuitAnalyzer.WPF.Services
         public static string? WaveformClamperRcNote(WaveformResultDto? wf) =>
             AnalysisPanel.FormatWaveformClamperRcNote(wf?.Clamper?.RcNote);
 
+        /// <summary>Kondansatörlü filtre satırları (ekrandaki kartla aynı biçim, Unicode eksi ile).</summary>
+        public static List<(string Label, string Value)> WaveformFilterRows(WaveformResultDto? wf)
+        {
+            if (wf?.Filter is not { } filter)
+                return new();
+            return AnalysisPanel.WaveformFilterRows(filter)
+                .Select(r => (r.Label, UnicodeMinus(r.Value)))
+                .ToList();
+        }
+
+        /// <summary>Kondansatörlü filtrede diyot iletim süresi oranı cümlesi (filtre yoksa null).</summary>
+        public static string? WaveformFilterConductionLine(WaveformResultDto? wf) =>
+            wf?.Filter is { } filter ? AnalysisPanel.FormatWaveformFilterConductionRatio(filter) : null;
+
+        /// <summary>Kondansatörlü filtre formül durumu notu: formül yoksa bilgi, %10 dışındaysa uyarı.</summary>
+        public static (string Text, bool IsWarning)? WaveformFilterNote(WaveformResultDto? wf)
+        {
+            if (wf?.Filter is not { } filter)
+                return null;
+            if (filter.Book == null)
+                return (AnalysisPanel.WaveformFilterBookUnavailableText, false);
+            if (!filter.Book.Within10Pct)
+                return (AnalysisPanel.WaveformFilterOutOfRangeText, true);
+            return null;
+        }
+
         /// <summary>Başlık + tablo sayfaya bölünmüş mü (başlık ile son satır ayrı sayfalarda).</summary>
         public static bool TableIsSplit(TablePlacement p) => p.Heading != p.LastRow;
 
@@ -351,8 +377,9 @@ namespace CircuitAnalyzer.WPF.Services
             string inputLabel = isCenterTap
                 ? AnalysisPanel.CenterTapWaveformInputLabel
                 : "giriş v_i";
+            string dcPart = data.Filter != null ? ", yatay kesikli çizgi V_DC" : "";
             return UnicodeMinus(
-                $"Dalga şekli grafiği: kesikli çizgi {inputLabel}, düz çizgi çıkış v_O. " +
+                $"Dalga şekli grafiği: kesikli çizgi {inputLabel}, düz çizgi çıkış v_O{dcPart}. " +
                 $"{AnalysisPanel.FormatWaveformExtrema(data)} · {AnalysisPanel.FormatWaveformDcNumeric(data)}.");
         }
 
@@ -375,7 +402,7 @@ namespace CircuitAnalyzer.WPF.Services
                 // Güç yöntemi "Güç Üçgeni", üç faz "Güç" bölümünde anlatır
                 PrintFigureKind.PowerTriangle => new[] { "Güç Üçgeni", "Güç" },
                 PrintFigureKind.ZenerRangePlot => new[] { "Sağlama", "Çalışma Aralığı" },
-                PrintFigureKind.WaveformPlot => new[] { "Dalga Şekli", "Çıkış Dalga Şekli", "Ortalama Değer", "Kenetleme" },
+                PrintFigureKind.WaveformPlot => new[] { "Dalga Şekli", "Çıkış Dalga Şekli", "Ortalama Değer", "Kenetleme", "Kondansatörlü Filtre" },
                 PrintFigureKind.LoadLinePlot => new[] { "Yük Doğrusu", "Çalışma Noktası" },
                 _ => Array.Empty<string>()
             };

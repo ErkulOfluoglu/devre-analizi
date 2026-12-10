@@ -496,7 +496,7 @@ public class CenterTapTests
     {
         // En sona eklenmeli; mevcut indeksler (ör. All[12]) kaymamalı
         Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.AcClamperSiSquare, ExampleCircuits.All[12]);
-        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.AcCenterTapFullWaveRectifierSi, ExampleCircuits.All[^1]);
+        Assert.Equal((Func<ExampleCircuit>)ExampleCircuits.AcCenterTapFullWaveRectifierSi, ExampleCircuits.All[18]);
 
         var c = ExampleCircuits.AcCenterTapFullWaveRectifierSi();
         Assert.Equal("Orta uçlu tam dalga doğrultucu (Si)", c.Name);
