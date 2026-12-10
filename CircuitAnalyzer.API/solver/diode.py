@@ -55,7 +55,36 @@ I_TOL = 1e-9
 V_TOL = 1e-9
 MAX_DIODES = 6
 
-MODEL_LABELS = {"IDEAL": "ideal", "SI": "Si", "GE": "Ge", "ZENER": "Zener"}
+LED_COLOR_LABELS = {
+    "RED": "kırmızı",
+    "YELLOW": "sarı",
+    "ORANGE": "turuncu",
+    "GREEN": "yeşil",
+    "BLUE": "mavi",
+}
+
+MODEL_LABELS = {
+    "IDEAL": "ideal",
+    "SI": "Si",
+    "GE": "Ge",
+    "ZENER": "Zener",
+    "LED": "LED",
+    "IRLED": "IR LED",
+    "SCHOTTKY": "Schottky",
+    "CUSTOM": "özel diyot",
+    "PHOTO": "foto diyot",
+    "TUNNEL": "tünel diyot",
+}
+
+
+def diode_label(model: str, color: Optional[str] = None, light: Optional[bool] = None) -> str:
+    """Diyot modelinin öğrenciye gösterilecek Türkçe etiketi."""
+    if model == "LED":
+        tr_color = LED_COLOR_LABELS.get((color or "RED").upper(), color or "")
+        return f"{tr_color} LED".strip()
+    if model == "PHOTO":
+        return "foto diyot (aydınlık)" if light else "foto diyot (karanlık)"
+    return MODEL_LABELS.get(model, model)
 
 AC_REASON = "Diyotlu devrelerde AC/kare/üçgen kaynak için 'Dalga Şekli' yöntemini seçin."
 
@@ -90,23 +119,33 @@ class DiodeInfo:
     v_t: float
     anode: str
     cathode: str
-    v_z: Optional[float] = None           # zener kırılma gerilimi V_Z (V)
+    v_z: Optional[float] = None           # zener kırılma gerilimi V_Z (V) veya aydınlık foto diyotta 0,0
     i_zm: Optional[float] = None          # en büyük zener akımı I_ZM (A)
-    state: str = "OFF"                    # "ON" | "ZENER" | "OFF"
+    color: Optional[str] = None           # LED rengi (RED/YELLOW/ORANGE/GREEN/BLUE)
+    i_fm: Optional[float] = None          # en büyük ileri akım I_FM (A)
+    light: Optional[bool] = None          # foto diyot ışık durumu (True: aydınlık, False: karanlık)
+    region: Optional[str] = None          # tünel diyot bölgesi (REVERSE/TUNNEL/PEAK/NEGATIVE/VALLEY/DIFFUSION)
+    ip: Optional[float] = None            # tünel diyot tepe akımı I_P (A)
+    vp: Optional[float] = None            # tünel diyot tepe gerilimi V_P (V)
+    iv: Optional[float] = None            # tünel diyot çukur akımı I_V (A)
+    vv: Optional[float] = None            # tünel diyot çukur gerilimi V_V (V)
+    vf: Optional[float] = None            # tünel diyot V_F (V)
+    state: str = "OFF"                    # "ON" | "ZENER" | "OFF" | "TUNNEL"
     group: List[str] = field(default_factory=list)   # özdeş paralel grup (kendisi dahil)
     rep: str = ""                         # grubun temsilcisi (eşdeğer kaynağın kimliği)
-    i: float = 0.0                        # raporlanan akım: ON'da I_AK, ZENER'de pozitif I_Z (katot → anot)
+    i: float = 0.0                        # raporlanan akım: ON'da I_AK, ZENER'de pozitif I_KA (katot → anot)
     i_ak: float = 0.0                     # her zaman anot → katot yönünde akım (KCL ve element_currents için)
     i_total: float = 0.0                  # grubun toplam akımı
     v_ak: Optional[float] = None          # son çözümde V_AK (uçlardan biri boştaysa None)
     v_ak_search: float = 0.0              # aramadaki (sızıntılı) V_AK — yalnızca yön için
     kind: str = ""                        # on | on_cut | zener | zener_cut | reverse | zero | forward_low
     over_izm: bool = False                # ZENER durumunda I_Z > I_ZM aşıldı mı
+    over_ifm: bool = False                # ON durumunda I > I_FM aşıldı mı
     dropped: bool = False                 # boşta kalan bölümde (eşdeğer devreden çıkarıldı)
 
     @property
     def label(self) -> str:
-        return MODEL_LABELS.get(self.model, self.model)
+        return diode_label(self.model, self.color, self.light)
 
     @property
     def is_ideal(self) -> bool:
@@ -115,6 +154,18 @@ class DiodeInfo:
     @property
     def is_zener(self) -> bool:
         return self.model == "ZENER"
+
+    @property
+    def is_photo(self) -> bool:
+        return self.model == "PHOTO"
+
+    @property
+    def is_led(self) -> bool:
+        return self.model in ("LED", "IRLED")
+
+    @property
+    def is_tunnel(self) -> bool:
+        return self.model == "TUNNEL"
 
 
 @dataclass
@@ -158,12 +209,15 @@ def _diode_off_search(d: ParsedElement) -> ParsedElement:
 
 
 def _zener_breakdown_element(d: ParsedElement) -> ParsedElement:
-    # Ters iletim (zener bölgesi): + ucu katotta, − ucu anotta V_Z kaynağı (V_KA = V_Z)
+    # Ters iletim (zener bölgesi veya aydınlık foto diyot V_Z = 0 kısa devre): + ucu katotta, − ucu anotta
+    params = {"diode_of": d.id, "model": d.params["model"], "v_t": d.params["v_t"],
+              "v_z": d.params["v_z"], "zener_state": "ZENER"}
+    if "light" in d.params:
+        params["light"] = d.params["light"]
     return ParsedElement(
         id=d.id, element_type=ElementType.DC_SOURCE,
         node_positive=d.node_negative, node_negative=d.node_positive, value=d.params["v_z"],
-        params={"diode_of": d.id, "model": d.params["model"], "v_t": d.params["v_t"],
-                "v_z": d.params["v_z"], "zener_state": "ZENER"})
+        params=params)
 
 
 # Diyot: durum 0 = OFF (yalıtım), durum 1 = ON (iletim). Sıra önemlidir: arama düşük indeksten başlar.
@@ -174,7 +228,8 @@ DIODE_STATES: List[DeviceState] = [
                 lambda d, v_ak, i_ak: i_ak >= -I_TOL),
 ]
 
-# Zener (sabit V_Z, V_F = 0,7 V): 0 = OFF (−V_Z ≤ V_AK ≤ V_F; sınırda OFF), 1 = ON, 2 = ZENER (I_KA ≥ 0).
+# Zener (sabit V_Z, V_F = 0,7 V) ve aydınlık foto diyot (V_Z = 0):
+# 0 = OFF (−V_Z ≤ V_AK ≤ V_F; sınırda OFF), 1 = ON, 2 = ZENER (I_KA ≥ 0).
 ZENER_STATES: List[DeviceState] = [
     DeviceState("OFF", _diode_off_search, lambda d: None,
                 lambda d, v_ak, i_ak: -d.params["v_z"] - V_TOL <= v_ak <= d.params["v_t"] + V_TOL),
@@ -187,7 +242,7 @@ ZENER_STATES: List[DeviceState] = [
 
 def device_states(elem: ParsedElement) -> List[DeviceState]:
     if elem.element_type in DIODE_TYPES:
-        return ZENER_STATES if elem.params.get("model") == "ZENER" else DIODE_STATES
+        return ZENER_STATES if elem.params.get("v_z") is not None else DIODE_STATES
     raise ValueError(f"{elem.id}: durum katmanı bu eleman türünü bilmiyor")
 
 
@@ -408,12 +463,15 @@ def _combos(n: int, sizes: List[int]):
 
 
 def _group_identical(diodes: List[ParsedElement]) -> List[List[ParsedElement]]:
-    groups: Dict[Tuple[str, str, str], List[ParsedElement]] = {}
-    order: List[Tuple[str, str, str]] = []
+    groups: Dict[Tuple, List[ParsedElement]] = {}
+    order: List[Tuple] = []
     for d in diodes:
-        # Zenerler birleştirilmez (farklı V_Z / I_ZM ve ters iletim olasılığı yüzünden tek tek çözülür)
-        key = ("ZENER", d.id, "") if d.params["model"] == "ZENER" else (
-            d.params["model"], d.node_positive, d.node_negative)
+        # Ters iletim olasılığı olan elemanlar (zener ve aydınlık foto diyot) birleştirilmez;
+        # diğer paralel diyotlar aynı eşik gerilimi, aynı uçlar ve aynı yönde akımı eşit paylaşır.
+        if d.params.get("v_z") is not None:
+            key: Tuple = ("Z", d.id, "")
+        else:
+            key = (round(float(d.params["v_t"]), 9), d.node_positive, d.node_negative)
         if key not in groups:
             groups[key] = []
             order.append(key)
@@ -620,6 +678,13 @@ def solve_with_diodes(parsed: ParsedCircuit, mode: AnalysisMode, frequency, anal
     """Diyotlu devre: durum araması → eşdeğer devre → mevcut çözücü → sonuçların tamamlanması."""
     from solver.circuit_solver import UNSOLVABLE_PREFIX, _solve_core
 
+    # Tünel diyotlu devre kendi kapısı ve yük doğrusu çözücüsüyle ayrılır (WAVEFORM'dan önce)
+    if any(e.element_type in DIODE_TYPES and e.params.get("model") == "TUNNEL" for e in parsed.elements):
+        from solver.tunnel import solve_tunnel_circuit
+        return solve_tunnel_circuit(
+            parsed, mode, frequency, analysis_type, target_probes, warnings,
+        )
+
     if analysis_type == AnalysisType.WAVEFORM:
         # Dalga Şekli kendi AC/kare/üçgen uygunluk denetimini yapar; DC kapısından önce ayrılır
         from solver.waveform import solve_waveform
@@ -642,9 +707,13 @@ def solve_with_diodes(parsed: ParsedCircuit, mode: AnalysisMode, frequency, anal
     infos = []
     for e in circuit.elements:
         if e.element_type in DIODE_TYPES:
-            infos.append(DiodeInfo(id=e.id, model=e.params["model"], v_t=e.params["v_t"],
-                                   anode=e.node_positive, cathode=e.node_negative,
-                                   v_z=e.params.get("v_z"), i_zm=e.params.get("i_zm")))
+            infos.append(DiodeInfo(
+                id=e.id, model=e.params["model"], v_t=e.params["v_t"],
+                anode=e.node_positive, cathode=e.node_negative,
+                v_z=e.params.get("v_z"), i_zm=e.params.get("i_zm"),
+                color=e.params.get("color"), i_fm=e.params.get("i_fm"),
+                light=e.params.get("light"),
+            ))
     report = DiodeReport(diodes=infos, combos_tried=tried, circuit=circuit)
     try:
         equiv, state_of, rep_of = build_equivalent(circuit, groups, chosen, report)
@@ -664,7 +733,7 @@ def solve_with_diodes(parsed: ParsedCircuit, mode: AnalysisMode, frequency, anal
                                 - chosen.volts.get(d.node_negative, 0.0))
         if len(g) > 1:
             report.notes.append(
-                f"{_and([x.id for x in g])} özdeş (aynı model, aynı uçlar, aynı yön) ve paralel "
+                f"{_and([x.id for x in g])} özdeş (aynı eşik gerilimi, aynı uçlar, aynı yön) ve paralel "
                 "bağlı: tek bir diyot gibi davranır, akım aralarında eşit bölünür.")
     if multiple:
         report.notes.append(
@@ -757,8 +826,8 @@ def solve_with_diodes(parsed: ParsedCircuit, mode: AnalysisMode, frequency, anal
     # diyot da güç harcadığından bu eşitlik bozulur, soru çıkarılır.
     pat = re.compile(r"(?<![\w])(" + "|".join(re.escape(i) for i in sorted(diode_ids, key=len,
                                                                           reverse=True)) + r")(?![\w])")
-    lossy = any(((d.state == "ON" and d.v_t > 0) or d.state == "ZENER") and not d.dropped
-                for d in infos)
+    lossy = any(((d.state == "ON" and d.v_t > 0) or (d.state == "ZENER" and (d.v_z or 0.0) > 0))
+                and not d.dropped for d in infos)
     results.practice = [q for q in results.practice
                         if not (pat.search(q.id) or pat.search(q.label) or pat.search(q.description)
                                 or (lossy and q.id == "P_TOTAL"))]
@@ -814,19 +883,31 @@ def _complete_results(results, report: DiodeReport, equiv: ParsedCircuit, circui
     ec = results.element_currents
     totals: Dict[str, float] = {}
     for d in report.diodes:
-        if d.id == d.rep and d.state in ("ON", "ZENER") and not d.dropped and d.id in ec:
+        if d.id == d.rep and d.state in ("ON", "ZENER", "TUNNEL") and not d.dropped and d.id in ec:
             totals[d.id] = num_value(ec[d.id].value)
     for d in report.diodes:
-        total = totals.get(d.rep, 0.0) if d.state in ("ON", "ZENER") else 0.0
+        total = totals.get(d.rep, 0.0) if d.state in ("ON", "ZENER", "TUNNEL") else 0.0
         d.i_total = total
         if d.anode in nv and d.cathode in nv:
             d.v_ak = num_value(nv[d.anode].value) - num_value(nv[d.cathode].value)
-        if d.state == "ON":
+        if d.state == "TUNNEL":
+            # Tünel diyot eşdeğer kaynağı (+ anot, − katot): akım anot → katot işaretli (ters bölgede eksi olabilir)
+            d.i = total
+            d.i_ak = total
+            d.kind = "tunnel"
+        elif d.state == "ON":
             d.i = total / len(d.group) if d.group else total
             d.i_ak = d.i
             d.kind = "on" if abs(total) > I_TOL else "on_cut"
+            if d.i_fm is not None and d.i > d.i_fm + I_TOL:
+                d.over_ifm = True
+                owner, subj = ("diyotun", "diyot") if d.model == "CUSTOM" else (f"{d.label}'in", d.label)
+                errors.append(
+                    f"⚠ {d.id}: I = {eng(d.i, 'A')}, {owner} en büyük ileri akımı "
+                    f"I_FM = {eng(d.i_fm, 'A')} sınırını aşıyor; {subj} zarar görebilir. "
+                    "Seri direnci büyütün.")
         elif d.state == "ZENER":
-            # Eşdeğer kaynak (+ katot, − anot) akımı katot → anot yönünde pozitiftir (I_Z = I_KA)
+            # Eşdeğer kaynak (+ katot, − anot) akımı katot → anot yönünde pozitiftir (I_Z / I_KA)
             d.i = total
             d.i_ak = -d.i
             d.kind = "zener" if abs(total) > I_TOL else "zener_cut"
@@ -841,6 +922,14 @@ def _complete_results(results, report: DiodeReport, equiv: ParsedCircuit, circui
             d.i_ak = 0.0
             v = d.v_ak if d.v_ak is not None else d.v_ak_search
             d.kind = "reverse" if v < -1e-12 else ("zero" if abs(v) <= 1e-12 else "forward_low")
+
+        # Foto diyot doğru polarmada ışıktan bağımsız normal diyot gibi davranır (ders notu);
+        # öğrenci "Işık var" kutusunu değiştirip fark görmeyince nedenini bilsin
+        if d.model == "PHOTO" and not d.dropped and (d.state == "ON" or d.kind == "forward_low"):
+            errors.append(
+                f"ℹ {d.id} (foto diyot) doğru polarmada (anot + tarafta): bu yönde ışığın etkisi "
+                "yoktur, normal diyot gibi davranır. Işığın etkisini görmek için diyotu ters "
+                "çevirin (katot + tarafa): karanlıkta açık devre, aydınlıkta kısa devre olur.")
 
     # Eleman akımları: netlist sırasıyla (diyotlar her zaman anot → katot yönünde; KCL tutarlı kalır)
     info = report.by_id()
@@ -878,6 +967,8 @@ def _complete_results(results, report: DiodeReport, equiv: ParsedCircuit, circui
                     p = d.v_t * d.i
                 elif d.state == "ZENER":
                     p = d.v_z * d.i
+                elif d.state == "TUNNEL":
+                    p = (d.v_ak or 0.0) * d.i
                 else:
                     p = 0.0
                 new_pe[e.id] = power_entry(e.id, p)
@@ -904,8 +995,19 @@ def _complete_results(results, report: DiodeReport, equiv: ParsedCircuit, circui
                           "belirsizdir.")
 
     results.diodes = [
-        DiodeResult(id=d.id, model=d.model, v_t=d.v_t, vz=d.v_z, izm=d.i_zm, state=d.state,
-                    v_ak=None if d.v_ak is None else sig_round(d.v_ak), i=sig_round(d.i))
+        DiodeResult(
+            id=d.id, model=d.model, v_t=d.v_t,
+            vz=d.v_z if d.is_zener else None, izm=d.i_zm,
+            color=d.color, i_fm=d.i_fm, light=d.light,
+            region=d.region if d.is_tunnel else None,
+            ip=d.ip if d.is_tunnel else None,
+            vp=d.vp if d.is_tunnel else None,
+            iv=d.iv if d.is_tunnel else None,
+            vv=d.vv if d.is_tunnel else None,
+            vf=d.vf if d.is_tunnel else None,
+            state=d.state,
+            v_ak=None if d.v_ak is None else sig_round(d.v_ak), i=sig_round(d.i),
+        )
         for d in report.diodes
     ]
 
@@ -920,6 +1022,10 @@ def with_diode_states(parsed: ParsedCircuit, diodes) -> ParsedCircuit:
             params = dict(e.params)
             params["state"] = by_id[e.id].state
             params["i"] = by_id[e.id].i
+            if by_id[e.id].region is not None:
+                params["region"] = by_id[e.id].region
+            if by_id[e.id].v_ak is not None:
+                params["v_ak"] = by_id[e.id].v_ak
             e = dataclasses.replace(e, params=params)
         new.elements.append(e)
     return new

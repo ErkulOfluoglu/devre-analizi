@@ -130,6 +130,29 @@ DIODE_TYPES = (ElementType.DIODE,)
 # Diyot modelleri ve kitaptaki eşik gerilimleri V_T (Selek, Elektronik-1: Si 0,7 V, Ge 0,3 V)
 DIODE_MODELS = {"IDEAL": 0.0, "SI": 0.7, "GE": 0.3}
 
+# Ders notlarındaki LED tablosu: renk → (eşik gerilimi V_F [V], en büyük ileri akım I_FM [A]).
+# Schottky (0,3 V) ve IR LED (1,2 V) için ders kaynakları sabit sayı vermez; tipik değerlerdir.
+LED_COLOR_DEFAULTS: Dict[str, Tuple[float, float]] = {
+    "RED": (1.8, 15e-3),
+    "YELLOW": (2.0, 15e-3),
+    "ORANGE": (2.0, 15e-3),
+    "GREEN": (2.2, 15e-3),
+    "BLUE": (3.0, 30e-3),
+}
+IRLED_DEFAULT_VF = 1.2
+SCHOTTKY_DEFAULT_VF = 0.3
+PHOTO_DEFAULT_VF = 0.7
+
+# Ders notları tünel diyot eğrisinin yalnızca şeklini verir, sayısal değer vermez;
+# bunlar standart örnek değerlerdir (VF: üçüncü bölgede akımın yeniden I_P'ye ulaştığı gerilim).
+TUNNEL_DEFAULTS: Dict[str, float] = {
+    "IP": 10e-3,
+    "VP": 0.1,
+    "IV": 1e-3,
+    "VV": 0.4,
+    "VF": 0.6,
+}
+
 # Bağımlı kaynakların Türkçe adı ve kontrol cümlesi (anlatım / asistan için)
 DEPENDENT_NAMES = {
     ElementType.VCVS: "Gerilim kontrollü gerilim kaynağı",
@@ -288,8 +311,9 @@ _PATTERNS = {
     "resistor": re.compile(
         r"^(R\w+)\s+(\w+)\s+(\w+)\s+([\w.eE+-]+)\s*$", re.IGNORECASE
     ),
+    # İsteğe bağlı VARICAP eki: varikap diyot (ters polarmada kondansatör; uç sırası anot, katot)
     "capacitor": re.compile(
-        r"^(C\w+)\s+(\w+)\s+(\w+)\s+([\w.eE+-]+)\s*$", re.IGNORECASE
+        r"^(C\w+)\s+(\w+)\s+(\w+)\s+([\w.eE+-]+)(?:\s+(VARICAP))?\s*$", re.IGNORECASE
     ),
     "inductor": re.compile(
         r"^(L\w+)\s+(\w+)\s+(\w+)\s+([\w.eE+-]+)\s*$", re.IGNORECASE
@@ -354,6 +378,13 @@ _PATTERNS = {
         # paylaşınca uzun boşluklu satırlarda geri izleme kareli yavaşlıyordu (CodeQL uyarısı #6).
         # Satırlar önceden strip() edildiği için sondaki boşluk sorun olmaz.
         r"^(D\w*)\s+(\w+)\s+(\w+)\s+(\w+)(?:\s+(\S.*))?$", re.IGNORECASE
+    ),
+
+    # ── Orta uçlu transformatör sekonderi (Faz 4c-3) ──
+    # T1 a c b CENTERTAP SINE(0 Vm f) [RMS]   (a = üst uç, c = orta uç, b = alt uç)
+    "center_tap": re.compile(
+        r"^(T\w*)\s+(\w+)\s+(\w+)\s+(\w+)\s+CENTERTAP\s+SINE\(([^)]*)\)(?:\s+(RMS))?\s*$",
+        re.IGNORECASE,
     ),
 
     # ── Transformatör ──
@@ -443,9 +474,9 @@ def parse_netlist(netlist_text: str, value_basis: str = "PEAK") -> ParsedCircuit
             _parse_comment_line(line, circuit)
             continue
 
-        # Eleman satırı
+        # Eleman satırı (orta uçlu trafo tek satırdan 2 eşfazlı AC kaynak üretir)
         try:
-            element = _parse_element_line(line, line_num, circuit)
+            parsed_item = _parse_element_line(line, line_num, circuit)
         except ValueError:
             # Bir değer sayı olarak okunamadı (ör: R1 1 2 abc): Python hatası değil, Türkçe satır hatası
             _reject(circuit,
@@ -453,19 +484,40 @@ def parse_netlist(netlist_text: str, value_basis: str = "PEAK") -> ParsedCircuit
                     "için nokta kullanın; çarpan için k, m, u, n, p ya da MEG yazabilirsiniz "
                     "(örnek: 4.7k, 100u, 2m).")
             continue
-        if element and not math.isfinite(element.value):
+        items = (
+            parsed_item if isinstance(parsed_item, list)
+            else ([parsed_item] if parsed_item is not None else [])
+        )
+        if not items:
+            continue
+        if any(not math.isfinite(el.value) for el in items):
             _reject(circuit, f"Satır {line_num}: değer sonlu bir sayı olmalı → '{line}'.")
             continue
-        if element:
-            key = element.id.upper()
+        dup = False
+        for el in items:
+            key = el.id.upper()
             if key in first_line:
                 # İkinci eleman birincinin yerine geçer ya da yok sayılır: sonuç sessizce yanlış çıkar
                 _reject(circuit,
-                        f"Satır {line_num}: “{element.id}” adı {first_line[key]}. satırda da kullanılmış. "
+                        f"Satır {line_num}: “{el.id}” adı {first_line[key]}. satırda da kullanılmış. "
                         "Her elemanın adı farklı olmalı.")
-                continue
-            first_line[key] = line_num
-            circuit.elements.append(element)
+                dup = True
+                break
+        if dup:
+            continue
+        for el in items:
+            first_line[el.id.upper()] = line_num
+            circuit.elements.append(el)
+
+    # Orta uçlu trafo lcapy adlarının gerçek eleman kimlikleriyle çakışmasını önle
+    used_ids = set(first_line.keys())
+    for el in circuit.elements:
+        lname = el.params.get("lcapy_name")
+        if lname:
+            while lname.upper() in used_ids:
+                lname += "_"
+            used_ids.add(lname.upper())
+            el.params["lcapy_name"] = lname
 
     # Bağımlı kaynakların kontrol elemanları (satır sırasından bağımsız denetlenir)
     _validate_dependents(circuit)
@@ -573,15 +625,17 @@ def _parse_element_line(
             value=value
         )
 
-    # ── Kapasitör: C1 2 0 10u ──
+    # ── Kapasitör: C1 2 0 10u  /  C3 a k 100p VARICAP ──
     m = _PATTERNS["capacitor"].match(line)
     if m and m.group(1)[0].upper() == "C":
+        params = {"varicap": True} if m.group(5) else {}
         return ParsedElement(
             id=m.group(1),
             element_type=ElementType.CAPACITOR,
             node_positive=m.group(2),
             node_negative=m.group(3),
-            value=parse_spice_value(m.group(4))
+            value=parse_spice_value(m.group(4)),
+            params=params,
         )
 
     # ── Bobin: L1 1 2 100m ──
@@ -633,6 +687,10 @@ def _parse_element_line(
         return _parse_three_phase_load(line, line_num, circuit)
     if line[0].upper() == "W":
         return _parse_wattmeter(line, line_num, circuit)
+
+    # ── Orta uçlu transformatör sekonderi (RMS eki alabilir; genel RMS reddi ve transformatörden önce) ──
+    if line[0].upper() == "T" and re.search(r"\bCENTERTAP\b", line, re.IGNORECASE):
+        return _parse_center_tap(line, line_num, circuit)
 
     # Başka tür satırda RMS eki varsa Türkçe hata üret
     tokens = line.split()
@@ -821,28 +879,244 @@ def _parse_diode(
             params={"model": "ZENER", "v_t": 0.7, "v_f": 0.7, "v_z": vz, "i_zm": izm},
         )
 
-    if model not in DIODE_MODELS:
-        _reject(circuit,
-                f"Satır {line_num}: {did} diyotunun modeli '{m.group(4)}' tanınmadı. Model IDEAL "
-                "(ideal diyot, V_T = 0 V), SI (silisyum, V_T = 0,7 V), GE (germanyum, "
-                "V_T = 0,3 V) ya da ZENER (VZ=<değer> [IZM=<değer>]) olmalı.")
-        return None
-    if rest:
-        _reject(circuit,
-                f"Satır {line_num}: {did} ({model}) diyotu ek parametre almaz → '{line}'. "
-                "Beklenen biçim: D1 <anot> <katot> IDEAL|SI|GE.")
-        return None
-    if anode == cathode:
-        _reject(circuit,
-                f"Satır {line_num}: {did} diyotunun anot ve katodu aynı düğüme (Düğüm {anode}) "
-                "bağlı; böyle bir diyot devreyi değiştirmez. Uçlarını farklı düğümlere bağlayın.")
-        return None
-    v_t = DIODE_MODELS[model]
-    return ParsedElement(
-        id=did, element_type=ElementType.DIODE,
-        node_positive=anode, node_negative=cathode, value=v_t,
-        params={"model": model, "v_t": v_t},
-    )
+    if model in DIODE_MODELS:
+        if rest:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} ({model}) diyotu ek parametre almaz → '{line}'. "
+                    "Beklenen biçim: D1 <anot> <katot> IDEAL|SI|GE.")
+            return None
+        if anode == cathode:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} diyotunun anot ve katodu aynı düğüme (Düğüm {anode}) "
+                    "bağlı; böyle bir diyot devreyi değiştirmez. Uçlarını farklı düğümlere bağlayın.")
+            return None
+        v_t = DIODE_MODELS[model]
+        return ParsedElement(
+            id=did, element_type=ElementType.DIODE,
+            node_positive=anode, node_negative=cathode, value=v_t,
+            params={"model": model, "v_t": v_t},
+        )
+
+    if model in ("LED", "IRLED", "SCHOTTKY", "CUSTOM", "PHOTO"):
+        if anode == cathode:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} diyotunun anot ve katodu aynı düğüme (Düğüm {anode}) "
+                    "bağlı; böyle bir diyot devreyi değiştirmez. Uçlarını farklı düğümlere bağlayın.")
+            return None
+        allowed_keys = {
+            "LED": ("COLOR", "VF", "IFM"),
+            "IRLED": ("VF", "IFM"),
+            "SCHOTTKY": ("VF",),
+            "CUSTOM": ("VF", "IFM"),
+            "PHOTO": ("LIGHT",),
+        }[model]
+        known_diode_keys = ("COLOR", "VF", "IFM", "LIGHT", "VZ", "IZM", "IP", "VP", "IV", "VV")
+        kv_raw: Dict[str, str] = {}
+        for tok in rest.split():
+            if "=" not in tok:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} ({model}) diyotunda '{tok}' parametresi anlaşılamadı; "
+                        "anahtar=değer biçiminde yazılmalı.")
+                return None
+            k_raw, v_raw = tok.split("=", 1)
+            k = k_raw.upper()
+            if k not in allowed_keys:
+                if k in known_diode_keys:
+                    _reject(circuit,
+                            f"Satır {line_num}: {did} ({model}) diyotunda '{k_raw}' parametresi kullanılamaz; "
+                            f"yalnızca {', '.join(allowed_keys)} kullanılabilir.")
+                else:
+                    _reject(circuit,
+                            f"Satır {line_num}: {did} ({model}) diyotunda '{k_raw}' parametresi tanınmadı; "
+                            f"yalnızca {', '.join(allowed_keys)} kullanılabilir.")
+                return None
+            if k in kv_raw:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} ({model}) diyotunda {k} parametresi birden fazla kez yazılmış.")
+                return None
+            kv_raw[k] = v_raw
+
+        vf: Optional[float] = None
+        if "VF" in kv_raw:
+            try:
+                val = parse_spice_value(kv_raw["VF"])
+            except ValueError:
+                val = float("nan")
+            if not math.isfinite(val) or val <= 0.0 or val > 10.0:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} ({model}) diyotunun VF (eşik gerilimi) değeri "
+                        "0 ile 10 V arasında pozitif bir sayı olmalı (0 < VF ≤ 10 V, örnek: VF=1.8).")
+                return None
+            vf = val
+
+        ifm: Optional[float] = None
+        if "IFM" in kv_raw:
+            try:
+                val = parse_spice_value(kv_raw["IFM"])
+            except ValueError:
+                val = float("nan")
+            if not math.isfinite(val) or val <= 0.0:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} ({model}) diyotunun IFM (en büyük ileri akım) değeri "
+                        "pozitif bir sayı olmalı (örnek: IFM=15m).")
+                return None
+            ifm = val
+
+        if model == "LED":
+            color = kv_raw.get("COLOR", "RED").upper()
+            if color not in LED_COLOR_DEFAULTS:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} LED diyotunda '{kv_raw['COLOR']}' rengi tanınmadı; "
+                        "geçerli renkler: RED, YELLOW, ORANGE, GREEN, BLUE.")
+                return None
+            def_vf, def_ifm = LED_COLOR_DEFAULTS[color]
+            v_t = vf if vf is not None else def_vf
+            i_fm = ifm if ifm is not None else def_ifm
+            return ParsedElement(
+                id=did, element_type=ElementType.DIODE,
+                node_positive=anode, node_negative=cathode, value=v_t,
+                params={"model": "LED", "v_t": v_t, "color": color, "i_fm": i_fm},
+            )
+
+        if model == "IRLED":
+            v_t = vf if vf is not None else IRLED_DEFAULT_VF
+            return ParsedElement(
+                id=did, element_type=ElementType.DIODE,
+                node_positive=anode, node_negative=cathode, value=v_t,
+                params={"model": "IRLED", "v_t": v_t, "i_fm": ifm},
+            )
+
+        if model == "SCHOTTKY":
+            v_t = vf if vf is not None else SCHOTTKY_DEFAULT_VF
+            return ParsedElement(
+                id=did, element_type=ElementType.DIODE,
+                node_positive=anode, node_negative=cathode, value=v_t,
+                params={"model": "SCHOTTKY", "v_t": v_t},
+            )
+
+        if model == "CUSTOM":
+            if vf is None:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} özel (CUSTOM) diyotu için VF (eşik gerilimi) zorunludur "
+                        "(örnek: D1 1 2 CUSTOM VF=0.45 [IFM=10m]).")
+                return None
+            return ParsedElement(
+                id=did, element_type=ElementType.DIODE,
+                node_positive=anode, node_negative=cathode, value=vf,
+                params={"model": "CUSTOM", "v_t": vf, "i_fm": ifm},
+            )
+
+        # PHOTO: ters polarmada karanlıkta açık devre, aydınlıkta kısa devre (v_z = 0.0)
+        light_str = kv_raw.get("LIGHT", "OFF").upper()
+        if light_str not in ("ON", "OFF"):
+            _reject(circuit,
+                    f"Satır {line_num}: {did} foto diyotunda LIGHT değeri '{kv_raw['LIGHT']}' geçersiz; "
+                    "ON (aydınlık) veya OFF (karanlık) olmalı.")
+            return None
+        light = light_str == "ON"
+        params = {"model": "PHOTO", "v_t": PHOTO_DEFAULT_VF, "light": light}
+        if light:
+            params["v_z"] = 0.0
+        return ParsedElement(
+            id=did, element_type=ElementType.DIODE,
+            node_positive=anode, node_negative=cathode, value=PHOTO_DEFAULT_VF,
+            params=params,
+        )
+
+    if model == "TUNNEL":
+        if anode == cathode:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} tünel diyotunun anot ve katodu aynı düğüme (Düğüm {anode}) "
+                    "bağlı; böyle bir diyot devreyi değiştirmez. Uçlarını farklı düğümlere bağlayın.")
+            return None
+        allowed_tunnel = ("IP", "VP", "IV", "VV", "VF")
+        other_diode_keys = ("COLOR", "IFM", "LIGHT", "VZ", "IZM")
+        sym_labels = {
+            "IP": ("I_P (tepe akımı)", "10m"),
+            "VP": ("V_P (tepe gerilimi)", "0.1"),
+            "IV": ("I_V (çukur akımı)", "1m"),
+            "VV": ("V_V (çukur gerilimi)", "0.4"),
+            "VF": ("V_F", "0.6"),
+        }
+        kv: Dict[str, float] = {}
+        for tok in rest.split():
+            if "=" not in tok:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} tünel diyotunda '{tok}' parametresi anlaşılamadı; "
+                        "anahtar=değer biçiminde yazılmalı (örnek: IP=10m VP=0.1 IV=1m VV=0.4 VF=0.6).")
+                return None
+            k_raw, v_raw = tok.split("=", 1)
+            k = k_raw.upper()
+            if k not in allowed_tunnel:
+                if k in other_diode_keys:
+                    _reject(circuit,
+                            f"Satır {line_num}: {did} tünel diyotunda '{k_raw}' parametresi kullanılamaz; "
+                            "yalnızca IP, VP, IV, VV ve VF kullanılabilir.")
+                else:
+                    _reject(circuit,
+                            f"Satır {line_num}: {did} tünel diyotunda '{k_raw}' parametresi tanınmadı; "
+                            "yalnızca IP, VP, IV, VV ve VF kullanılabilir.")
+                return None
+            if k in kv:
+                _reject(circuit,
+                        f"Satır {line_num}: {did} tünel diyotunda {k} parametresi birden fazla kez yazılmış.")
+                return None
+            try:
+                val = parse_spice_value(v_raw)
+            except ValueError:
+                val = float("nan")
+            if not math.isfinite(val) or val <= 0.0:
+                what, ex = sym_labels[k]
+                _reject(circuit,
+                        f"Satır {line_num}: {did} tünel diyotunun {what} değeri pozitif bir sayı olmalı "
+                        f"(örnek: {k}={ex}).")
+                return None
+            kv[k] = val
+
+        ip = kv.get("IP", TUNNEL_DEFAULTS["IP"])
+        vp = kv.get("VP", TUNNEL_DEFAULTS["VP"])
+        iv = kv.get("IV", TUNNEL_DEFAULTS["IV"])
+        vv = kv.get("VV", TUNNEL_DEFAULTS["VV"])
+        vf = kv.get("VF", TUNNEL_DEFAULTS["VF"])
+
+        if vf > 10.0:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} tünel diyotunun V_F değeri 10 V'u aşmamalı "
+                    "(V_P < V_V < V_F ≤ 10 V).")
+            return None
+        if not (vp < vv < vf):
+            _reject(circuit,
+                    f"Satır {line_num}: {did} tünel diyotunda gerilimler V_P (tepe gerilimi) < "
+                    "V_V (çukur gerilimi) < V_F sırasını sağlamalı (V_P < V_V < V_F ≤ 10 V).")
+            return None
+        if ip > 10.0:
+            _reject(circuit,
+                    f"Satır {line_num}: {did} tünel diyotunun I_P (tepe akımı) değeri 10 A'i aşmamalı "
+                    "(I_V < I_P ≤ 10 A).")
+            return None
+        if not (iv < ip):
+            _reject(circuit,
+                    f"Satır {line_num}: {did} tünel diyotunda I_V (çukur akımı) < I_P (tepe akımı) "
+                    "olmalı (I_V < I_P ≤ 10 A).")
+            return None
+
+        # Tünel diyotun sabit eşik gerilimi (V_T) yoktur; v_t = 0.0 yalnızca alan uyumluluğu içindir
+        return ParsedElement(
+            id=did, element_type=ElementType.DIODE,
+            node_positive=anode, node_negative=cathode, value=0.0,
+            params={
+                "model": "TUNNEL", "v_t": 0.0,
+                "ip": ip, "vp": vp, "iv": iv, "vv": vv, "vf": vf,
+            },
+        )
+
+    _reject(circuit,
+            f"Satır {line_num}: {did} diyotunun modeli '{m.group(4)}' tanınmadı. Model IDEAL "
+            "(ideal diyot, V_T = 0 V), SI (silisyum, V_T = 0,7 V), GE (germanyum, "
+            "V_T = 0,3 V), ZENER (VZ=<değer> [IZM=<değer>]), LED ([COLOR=…] [VF=…] [IFM=…]), "
+            "IRLED ([VF=…] [IFM=…]), SCHOTTKY ([VF=…]), CUSTOM (VF=<değer> [IFM=…]), "
+            "PHOTO ([LIGHT=ON|OFF]) ya da TUNNEL ([IP=…] [VP=…] [IV=…] [VV=…] [VF=…]) olmalı.")
+    return None
 
 
 def has_diodes(circuit: ParsedCircuit) -> bool:
@@ -850,9 +1124,105 @@ def has_diodes(circuit: ParsedCircuit) -> bool:
     return any(e.element_type in DIODE_TYPES for e in circuit.elements)
 
 
+def has_tunnel_diodes(circuit: ParsedCircuit) -> bool:
+    """Devrede en az bir tünel diyot var mı?"""
+    return any(
+        e.element_type in DIODE_TYPES and e.params.get("model") == "TUNNEL"
+        for e in circuit.elements
+    )
+
+
 def has_waveform_sources(circuit: ParsedCircuit) -> bool:
     """Devrede yalnızca WAVEFORM yöntemiyle çözülebilen kare/üçgen dalga kaynağı var mı?"""
     return any(e.element_type in WAVEFORM_ONLY_SOURCES for e in circuit.elements)
+
+
+def _parse_center_tap(
+    line: str, line_num: int, circuit: ParsedCircuit
+) -> Optional[List[ParsedElement]]:
+    """
+    Orta uçlu transformatör sekonderi satırını ayrıştırır (Faz 4c-3).
+
+    T1 a c b CENTERTAP SINE(ofset genlik frekans [gecikme sönüm faz]) [RMS]
+      a = üst uç, c = orta uç, b = alt uç; SINE değeri TEK yarının gerilimidir.
+    Eşfazlı iki sıradan AC_SOURCE_SINE elemanına açılır:
+      • üst yarı a → c (id = T1)
+      • alt yarı c → b (gizli id = T1__B; öğrenci metinlerinde "T1 (alt yarı)" olarak gösterilir)
+    Her iki yarıya da V… ile başlayan lcapy_name verilir (lcapy T önekiyle gerilim kaynağı kabul etmez).
+    """
+    expected = (
+        "Beklenen biçim: T1 <üst> <orta> <alt> CENTERTAP "
+        "SINE(<ofset> <genlik> <frekans>) [RMS]."
+    )
+    m = _PATTERNS["center_tap"].match(line)
+    if not m:
+        _reject(
+            circuit,
+            f"Satır {line_num}: Orta uçlu trafo satırı anlaşılamadı → '{line}'. {expected}",
+        )
+        return None
+
+    tid, a, c, b, sine_body, rms_tok = (
+        m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6)
+    )
+    if len({a, c, b}) < 3:
+        _reject(
+            circuit,
+            f"Satır {line_num}: {tid} orta uçlu trafosunun üst (Düğüm {a}), orta (Düğüm {c}) "
+            f"ve alt (Düğüm {b}) uçları birbirinden farklı üç düğüm olmalıdır.",
+        )
+        return None
+
+    fields = _read_fields(
+        sine_body, line_num, circuit, tid, "orta uçlu trafo (CENTERTAP SINE)",
+        ["ofset", "genlik", "frekans", "gecikme", "sönüm", "faz (derece)"], 3,
+    )
+    if fields is None:
+        return None
+    offset, amplitude, frequency, delay, damping, phase = fields
+    if amplitude <= 0:
+        _reject(
+            circuit,
+            f"Satır {line_num}: {tid} orta uçlu trafosunun genliği (her yarı için) "
+            "sıfırdan büyük olmalıdır.",
+        )
+        return None
+    if frequency <= 0:
+        _reject(
+            circuit,
+            f"Satır {line_num}: {tid} orta uçlu trafosunun frekansı sıfırdan büyük olmalıdır.",
+        )
+        return None
+
+    input_basis = "RMS" if rms_tok else "PEAK"
+    base_params = {
+        "offset": offset,
+        "amplitude": amplitude,
+        "frequency": frequency,
+        "phase": phase,
+        "delay": delay,
+        "damping": damping,
+        "input_value": amplitude,
+        "input_basis": input_basis,
+        "center_tap_of": tid,
+    }
+    upper = ParsedElement(
+        id=tid,
+        element_type=ElementType.AC_SOURCE_SINE,
+        node_positive=a,
+        node_negative=c,
+        value=amplitude,
+        params={**base_params, "half": "UPPER", "lcapy_name": f"Vct_{tid}_u"},
+    )
+    lower = ParsedElement(
+        id=f"{tid}__B",
+        element_type=ElementType.AC_SOURCE_SINE,
+        node_positive=c,
+        node_negative=b,
+        value=amplitude,
+        params={**base_params, "half": "LOWER", "lcapy_name": f"Vct_{tid}_l"},
+    )
+    return [upper, lower]
 
 
 def _parse_transformer(
@@ -1713,7 +2083,9 @@ def to_lcapy_netlist(circuit: ParsedCircuit, frequency: float = None) -> str:
             continue
 
         elif elem.element_type == ElementType.AC_SOURCE_SINE:
-            # lcapy AC formatı: ac {Magnitude * exp(j*phase_rad)}
+            # lcapy AC formatı: ac {Magnitude * exp(j*phase_rad)}.
+            # Orta uçlu trafo yarıları lcapy'de gizli V… adıyla yazılır (T öneki kabul edilmez).
+            lname = lcapy_name(elem)
             amp = elem.params.get("amplitude", elem.value)
             phase_deg = elem.params.get("phase", 0)
             phase_rad = math.radians(phase_deg)
@@ -1722,17 +2094,17 @@ def to_lcapy_netlist(circuit: ParsedCircuit, frequency: float = None) -> str:
                 # Üç fazlı kaynak açılımı: fazör dikdörtgensel, açı yuvarlaması olmadan
                 z = complex(elem.params["exact_rect"])
                 lines.append(
-                    f"{elem.id} {elem.node_positive} {elem.node_negative} "
+                    f"{lname} {elem.node_positive} {elem.node_negative} "
                     f"ac {{{abs(z)!r}*exp(j*{cmath.phase(z)!r})}}"
                 )
             elif abs(phase_deg) < 0.001:
                 lines.append(
-                    f"{elem.id} {elem.node_positive} {elem.node_negative} "
+                    f"{lname} {elem.node_positive} {elem.node_negative} "
                     f"ac {{{amp}}}"
                 )
             else:
                 lines.append(
-                    f"{elem.id} {elem.node_positive} {elem.node_negative} "
+                    f"{lname} {elem.node_positive} {elem.node_negative} "
                     f"ac {{{amp}*exp(j*{phase_rad:.6f})}}"
                 )
 
@@ -1804,8 +2176,34 @@ def to_lcapy_netlist(circuit: ParsedCircuit, frequency: float = None) -> str:
 
 
 def lcapy_name(elem: ParsedElement) -> str:
-    """Elemanın lcapy netlistindeki adı: diyot eşdeğer kaynağında gizli V… adı, diğerlerinde kimliği."""
+    """Elemanın lcapy netlistindeki adı: diyot eşdeğer / orta uçlu kaynakta gizli V… adı, diğerlerinde kimliği."""
     return elem.params.get("lcapy_name") or elem.id
+
+
+def is_center_tap_lower(elem: ParsedElement) -> bool:
+    """Orta uçlu trafonun gizli alt yarı kaynağı mı (öğrenci metinlerinde görünmez)?"""
+    return bool(elem.params.get("center_tap_of") and elem.params.get("half") == "LOWER")
+
+
+def center_tap_scrub_map(circuit: ParsedCircuit) -> Dict[str, str]:
+    """
+    Orta uçlu trafo açılımının gizli kimliklerini ve lcapy adlarını öğrenci adlarına eşler:
+      T1__B / Vct_T1_l → "T1 (alt yarı)",  Vct_T1_u → "T1".
+    """
+    names: Dict[str, str] = {}
+    for e in circuit.elements:
+        owner = e.params.get("center_tap_of")
+        if not owner:
+            continue
+        lname = e.params.get("lcapy_name")
+        if e.params.get("half") == "LOWER":
+            shown = f"{owner} (alt yarı)"
+            names[e.id] = shown
+            if lname:
+                names[lname] = shown
+        elif lname:
+            names[lname] = owner
+    return names
 
 
 def lcapy_sense_map(circuit: ParsedCircuit) -> Dict[str, Tuple[str, str]]:
@@ -1877,6 +2275,6 @@ def _dependent_lcapy_line(
                 f"{c_pos} {c_neg} {{{gain}}}")
 
     # H / F: kontrol akımı bir gerilim kaynağından okunur
-    ctrl_name = sense[ctrl.id][0] if ctrl.id in sense else ctrl.id
+    ctrl_name = sense[ctrl.id][0] if ctrl.id in sense else lcapy_name(ctrl)
     return (f"{elem.id} {elem.node_positive} {elem.node_negative} "
             f"{ctrl_name} {{{gain}}}")

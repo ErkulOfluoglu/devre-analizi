@@ -6,6 +6,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using CircuitAnalyzer.WPF.Controls;
+using CircuitAnalyzer.WPF.Models;
 using CircuitAnalyzer.WPF.Services;
 
 namespace CircuitAnalyzer.WPF.Views;
@@ -15,6 +16,50 @@ public partial class AnalysisPanel
     // ═══════════════════════════════════════════════════════
     //  DALGA ŞEKLİ SONUÇ KARTI VE BİÇİMLENDİRME
     // ═══════════════════════════════════════════════════════
+
+    internal const string DefaultWaveformInputLabel = "Giriş v_i";
+    internal const string CenterTapWaveformInputLabel = "v_giriş (üst yarı, a–c)";
+
+    private HashSet<string> _centerTapIds = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Devredeki orta uçlu trafo kimliklerini kaydeder; Dalga Şekli kartındaki giriş etiketi
+    /// API metninden değil doğrudan devreden belirlenir.
+    /// </summary>
+    public void SetCenterTapSources(IEnumerable<CircuitElement> elements)
+    {
+        _centerTapIds = elements
+            .OfType<CenterTapTransformer>()
+            .Where(e => !string.IsNullOrWhiteSpace(e.Id))
+            .Select(e => e.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsCenterTapWaveformInput(
+        IReadOnlyCollection<string>? centerTapIds,
+        WaveformResultDto? wf)
+    {
+        if (centerTapIds == null || centerTapIds.Count == 0)
+            return false;
+        if (!string.IsNullOrWhiteSpace(wf?.SourceId))
+            return centerTapIds.Contains(wf.SourceId.Trim());
+        return true;
+    }
+
+    internal static bool IsCenterTapWaveformInput(
+        IEnumerable<CircuitElement> elements,
+        WaveformResultDto? wf)
+    {
+        var ids = elements
+            .OfType<CenterTapTransformer>()
+            .Where(e => !string.IsNullOrWhiteSpace(e.Id))
+            .Select(e => e.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return IsCenterTapWaveformInput(ids, wf);
+    }
+
+    internal static string WaveformInputLabel(bool isCenterTap) =>
+        isCenterTap ? CenterTapWaveformInputLabel : DefaultWaveformInputLabel;
 
     internal static string FormatWaveformExtrema(WaveformResultDto wf) =>
         $"V_O,max = {FormatDiodeVoltage(wf.VOutMax)} · V_O,min = {FormatDiodeVoltage(wf.VOutMin)}";
@@ -127,13 +172,29 @@ public partial class AnalysisPanel
         SubscriptText.Apply(header);
         stack.Children.Add(header);
 
+        bool isCenterTap = IsCenterTapWaveformInput(_centerTapIds, wf);
+
         // Giriş / çıkış dalga şekli grafiği
         if (wf.T is { Count: > 0 } && wf.VOut is { Count: > 0 })
         {
             var plotView = new WaveformPlotView { Margin = new Thickness(0, 0, 0, 10) };
-            plotView.LoadData(wf);
+            plotView.LoadData(wf, isCenterTap);
             plotView.EnlargeClicked += (_, _) => EnlargeWaveformRequested?.Invoke(this, wf);
             stack.Children.Add(plotView);
+
+            if (isCenterTap)
+            {
+                var txtInputNote = new TextBlock
+                {
+                    Text = $"Kesikli eğri: {CenterTapWaveformInputLabel}",
+                    FontSize = 11.5,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, -4, 0, 8)
+                };
+                txtInputNote.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Text.Secondary");
+                SubscriptText.Apply(txtInputNote);
+                stack.Children.Add(txtInputNote);
+            }
         }
 
         // Temel değerler: V_O,max · V_O,min, sayısal DC, kitap formülü, iletim açısı
@@ -388,7 +449,7 @@ public partial class AnalysisPanel
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            string[] headers = { "v_i", "v_O", "Diyot durumları" };
+            string[] headers = { isCenterTap ? CenterTapWaveformInputLabel : "v_i", "v_O", "Diyot durumları" };
             for (int c = 0; c < headers.Length; c++)
             {
                 var th = new TextBlock

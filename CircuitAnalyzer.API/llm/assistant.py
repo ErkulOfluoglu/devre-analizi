@@ -122,6 +122,12 @@ _NOTES_DIODE = [
     "akımı anottan katoda doğru pozitiftir. Ters polarmada ya da V_AK < V_T ise YALITIMDADIR, açık devredir (I = 0).",
     "Eşik gerilimleri: ideal diyot V_T = 0 V, silisyum (Si) V_T = 0,7 V, germanyum (Ge) V_T = 0,3 V. İletimdeki "
     "diyotun harcadığı güç P = V_T·I'dır.",
+    "LED'in eşik gerilimi V_F renge göre değişir (kırmızı 1,8 V, sarı/turuncu 2,0 V, yeşil 2,2 V, mavi 3,0 V; "
+    "IR LED tipik 1,2 V); akımı en büyük ileri akım I_FM'yi aşmamalı ve ön direnç R = (V_K − ΣV_T) / I ile "
+    "seçilmelidir. Schottky diyot düşük eşik gerilimli (tipik 0,3 V) ve hızlı anahtarlamalıdır.",
+    "Foto diyot ters polarmada karanlıkta açık devre, aydınlıkta kısa devre gibi davranır (ideal model). "
+    "Varikap diyot ters polarmada gerilimle ayarlanan kondansatör gibi çalışır; doğru polarmada normal diyot "
+    "gibi iletime geçer.",
     "Süperpozisyon, Thevenin, Norton, Millman ve kaynak dönüşümü yalnızca doğrusal devrelerde geçerlidir; diyotlu "
     "devre, diyot durumları belirlendikten sonra elde edilen elektriksel eşdeğer devre üzerinde düğüm ya da çevre "
     "yöntemiyle çözülür.",
@@ -146,21 +152,29 @@ _NOTES_WAVEFORM = [
     "doğrultucuda V_DC = 0,636·(V_m − 2·V_T)'dir; iletim θ = arcsin(V_T/V_m) açısında başladığı için "
     "sayısal ortalama biraz daha düşüktür. Düğüm gerilimleri ve akım tablosu pozitif tepe anındaki değerlerdir.",
 ]
+_NOTES_TUNNEL = [
+    "Tünel diyot doğrusal olmayan bir elemandır; I–V karakteristiği tepe (V_P, I_P) ile çukur (V_V, I_V) "
+    "arasında negatif direnç bölgesi içerir ve ters polarmada da iletir. Çalışma noktası (V_Q, I_Q), "
+    "dış devrenin Thevenin eşdeğerinden çizilen yük doğrusu ile diyot eğrisinin kesişiminden bulunur; "
+    "tünel diyot için sabit bir eşik gerilimi kullanılmaz.",
+]
 
 
 def concept_notes(analysis_type: AnalysisType, is_dc: bool,
                   has_c: bool = False, has_l: bool = False, has_d: bool = False,
-                  has_z: bool = False) -> str:
+                  has_z: bool = False, has_tunnel: bool = False) -> str:
     """
     Yönteme uygun kısa ve doğru kavram notları (yalnız ilgili olanlar: bağlam kısa kalsın).
     has_c / has_l: devrede kondansatör / bobin var mı (seri RC ve RL notları yalnız kendi devresine).
-    has_d / has_z: devrede diyot / zener diyot var mı.
+    has_d / has_z / has_tunnel: devrede diyot / zener diyot / tünel diyot var mı.
     """
     notes = list(_NOTES_GENERAL)
     if has_d:
         notes += _NOTES_DIODE
     if has_z:
         notes += _NOTES_ZENER
+    if has_tunnel:
+        notes += _NOTES_TUNNEL
     if not is_dc:
         notes += _NOTES_AC
         if has_c and not has_l:
@@ -204,15 +218,26 @@ def _node(n: str) -> str:
     return "GND" if n == "0" else f"Düğüm {n}"
 
 
+def _display_eid(e: ParsedElement) -> str:
+    """Orta uçlu trafonun gizli alt yarı kimliği öğrenciye asla gösterilmez."""
+    owner = e.params.get("center_tap_of")
+    if owner and e.params.get("half") == "LOWER":
+        return f"{_eid(owner)} (alt yarı)"
+    return _eid(e.id)
+
+
 def describe_element(e: ParsedElement, value_basis: str = "PEAK") -> str:
     t = e.element_type
-    eid = _eid(e.id)
+    eid = _display_eid(e)
     between = f"{_node(e.node_positive)} – {_node(e.node_negative)}"
     p = e.params
     basis_label = "etkin (RMS)" if value_basis == "RMS" else "tepe"
     if t == ElementType.RESISTOR:
         return f"{eid}: direnç {eng(e.value, 'Ω')}, {between}"
     if t == ElementType.CAPACITOR:
+        if p.get("varicap"):
+            return (f"{eid}: varikap diyot (ters polarmada kondansatör {eng(e.value, 'F')}), "
+                    f"anot {_node(e.node_positive)}, katot {_node(e.node_negative)}")
         return f"{eid}: kondansatör {eng(e.value, 'F')}, {between}"
     if t == ElementType.INDUCTOR:
         return f"{eid}: bobin {eng(e.value, 'H')}, {between}"
@@ -272,6 +297,22 @@ def describe_element(e: ParsedElement, value_basis: str = "PEAK") -> str:
         what = "t < 0'da açık, t = 0'da kapanır" if kind == "NO" else "t < 0'da kapalı, t = 0'da açılır"
         return f"{eid}: anahtar, {between}; {what}"
     if t == ElementType.DIODE:
+        if p.get("model") == "TUNNEL":
+            from solver.tunnel import TUNNEL_REGION_LABELS
+            spec = (f"I_P = {eng(p['ip'], 'A')}, V_P = {num(p['vp'])} V, "
+                    f"I_V = {eng(p['iv'], 'A')}, V_V = {num(p['vv'])} V, V_F = {num(p['vf'])} V")
+            state_txt = ""
+            if p.get("state") == "TUNNEL":
+                reg = TUNNEL_REGION_LABELS.get(p.get("region") or "", p.get("region") or "")
+                parts = []
+                if isinstance(p.get("v_ak"), (int, float)):
+                    parts.append(f"V_Q = {num(p['v_ak'])} V")
+                if isinstance(p.get("i"), (int, float)):
+                    parts.append(f"I_Q = {eng(p['i'], 'A')} anot → katot")
+                q_detail = ", ".join(parts)
+                state_txt = f"; program çözdü: çalışma noktası ({reg}" + (f", {q_detail})" if q_detail else ")")
+            return (f"{eid}: tünel diyot ({spec}); "
+                    f"anot {_node(e.node_positive)}, katot {_node(e.node_negative)}{state_txt}")
         if p.get("model") == "ZENER":
             vz_txt = f"V_Z = {num(p['v_z'])} V"
             izm_txt = f", I_ZM = {eng(p['i_zm'], 'A')}" if p.get("i_zm") is not None else ""
@@ -289,7 +330,37 @@ def describe_element(e: ParsedElement, value_basis: str = "PEAK") -> str:
                 state_txt = "; program çözdü: YALITIMDA (açık devre, I = 0)"
             return (f"{eid}: zener diyot ({vz_txt}{izm_txt}, doğru polarma V_F = 0,7 V); "
                     f"anot {_node(e.node_positive)}, katot {_node(e.node_negative)}{state_txt}")
-        model = {"IDEAL": "ideal", "SI": "silisyum (Si)", "GE": "germanyum (Ge)"}.get(p.get("model"), p.get("model"))
+        if p.get("model") == "PHOTO":
+            light_txt = "aydınlık" if p.get("light") else "karanlık"
+            state = p.get("state")
+            state_txt = ""
+            if state == "ZENER":
+                i = p.get("i")
+                state_txt = "; program çözdü: TERS İLETİMDE / AYDINLIK KISA DEVRE (0 V" + (
+                    f", I = {eng(i, 'A')} katot → anot)" if isinstance(i, (int, float)) else ")")
+            elif state == "ON":
+                i = p.get("i")
+                state_txt = "; program çözdü: DOĞRU İLETİMDE (yerine 0,7 V'luk gerilim kaynağı konur" + (
+                    f", I_D = {eng(i, 'A')} anot → katot)" if isinstance(i, (int, float)) else ")")
+            elif state == "OFF":
+                state_txt = "; program çözdü: YALITIMDA (açık devre, I_D = 0)"
+            return (f"{eid}: foto diyot ({light_txt}, doğru polarma V_T = {num(p.get('v_t', e.value))} V); "
+                    f"anot {_node(e.node_positive)}, katot {_node(e.node_negative)}{state_txt}")
+        from solver.diode import LED_COLOR_LABELS
+        m_key = p.get("model")
+        if m_key == "LED":
+            c_tr = LED_COLOR_LABELS.get((p.get("color") or "RED").upper(), p.get("color") or "")
+            model = f"{c_tr} LED".strip()
+        else:
+            model = {
+                "IDEAL": "ideal",
+                "SI": "silisyum (Si)",
+                "GE": "germanyum (Ge)",
+                "IRLED": "kızılötesi (IR) LED",
+                "SCHOTTKY": "Schottky",
+                "CUSTOM": "özel diyot",
+            }.get(m_key, m_key)
+        ifm_txt = f", I_FM = {eng(p['i_fm'], 'A')}" if p.get("i_fm") is not None else ""
         state = p.get("state")
         state_txt = ""
         if state == "ON":
@@ -298,7 +369,7 @@ def describe_element(e: ParsedElement, value_basis: str = "PEAK") -> str:
                 f", I_D = {eng(i, 'A')} anot → katot)" if isinstance(i, (int, float)) else ")")
         elif state == "OFF":
             state_txt = "; program çözdü: YALITIMDA (açık devre, I_D = 0)"
-        return (f"{eid}: diyot, {model}, eşik gerilimi V_T = {num(p.get('v_t', e.value))} V; "
+        return (f"{eid}: diyot, {model}, eşik gerilimi V_T = {num(p.get('v_t', e.value))} V{ifm_txt}; "
                 f"anot {_node(e.node_positive)}, katot {_node(e.node_negative)}{state_txt}")
     if t in DEPENDENT_SOURCES:
         # Ters kontrolde eksi yazılmaz; V_R2 / I_R2 ekrandaki işaretlere göre tanımlanır
@@ -366,10 +437,11 @@ def current_directions_text(parsed: ParsedCircuit, results: AnalysisResults, is_
     powers = results.power.elements if results.power else {}
     lines = ["AKIM YÖNLERİ VE GÜÇ (program hesapladı; yön ve işaret sorularında bunları aynen kullan):"]
     for e in parsed.elements:
-        ec = results.element_currents.get(e.id)
+        disp_id = _display_eid(e)
+        ec = results.element_currents.get(e.id) or results.element_currents.get(disp_id)
         if ec is None:
             continue
-        eid = _eid(e.id)
+        eid = disp_id
         p, n = _node(e.node_positive), _node(e.node_negative)
         v = ec.value
         if is_dc or isinstance(v, (int, float)):
@@ -418,9 +490,14 @@ def build_messages(
     kinds = {e.element_type for e in parsed.elements}
     has_z = any(e.element_type == ElementType.DIODE and e.params.get("model") == "ZENER"
                 for e in parsed.elements)
+    has_tunnel = any(e.element_type == ElementType.DIODE and e.params.get("model") == "TUNNEL"
+                     for e in parsed.elements)
+    has_d = (any(e.element_type == ElementType.DIODE and e.params.get("model") != "TUNNEL"
+                 for e in parsed.elements)
+             or any(e.params.get("varicap") for e in parsed.elements))
     notes = concept_notes(analysis_type, is_dc,
                           has_c=ElementType.CAPACITOR in kinds, has_l=ElementType.INDUCTOR in kinds,
-                          has_d=ElementType.DIODE in kinds, has_z=has_z)
+                          has_d=has_d, has_z=has_z, has_tunnel=has_tunnel)
     ctx = [_rules_for(basis), "", notes, "",
            circuit_text(parsed, is_dc, frequency), f"Yöntem: {method}", ""]
     if practice:
@@ -479,10 +556,19 @@ def known_values(parsed: ParsedCircuit, results: AnalysisResults, frequency: Opt
         if e.element_type == ElementType.THREE_PHASE_LOAD:
             for z in e.params["z"]:
                 put(z, "Ω")
-        if e.element_type == ElementType.DIODE and e.params.get("model") == "ZENER":
-            put(e.params.get("v_z"), "V")
-            put(e.params.get("v_t"), "V")
-            put(e.params.get("i_zm"), "A")
+        if e.element_type == ElementType.DIODE:
+            if e.params.get("model") == "ZENER":
+                put(e.params.get("v_z"), "V")
+                put(e.params.get("v_t"), "V")
+                put(e.params.get("i_zm"), "A")
+            elif e.params.get("model") == "TUNNEL":
+                put(e.params.get("ip"), "A")
+                put(e.params.get("vp"), "V")
+                put(e.params.get("iv"), "A")
+                put(e.params.get("vv"), "V")
+                put(e.params.get("vf"), "V")
+            elif e.params.get("i_fm") is not None:
+                put(e.params.get("i_fm"), "A")
     if frequency:
         put(frequency, "Hz")
         put(2 * 3.141592653589793 * frequency, "rad/s")
@@ -628,6 +714,18 @@ def known_values(parsed: ParsedCircuit, results: AnalysisResults, frequency: Opt
             put(cl.input_swing, "V")
             put(cl.output_swing, "V")
             put(cl.tau, "s")
+    ll = getattr(results, "load_line", None)
+    if ll is not None:
+        put(ll.v_th, "V")
+        put(ll.r_th, "Ω")
+        put(ll.i_sc, "A")
+        put(ll.peak.v, "V")
+        put(ll.peak.i, "A")
+        put(ll.valley.v, "V")
+        put(ll.valley.i, "A")
+        for pt in ll.points:
+            put(pt.v, "V")
+            put(pt.i, "A")
     return known_from(values, texts)
 
 

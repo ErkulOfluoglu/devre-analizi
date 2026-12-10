@@ -117,6 +117,16 @@ namespace CircuitAnalyzer.WPF
             BeginPlacement(t, $"{t.Id} (Transformatör) eklendi — Sürükle/Sağ-tık/Çift-tık");
         }
 
+        private void BtnAddCenterTap_Click(object sender, RoutedEventArgs e)
+        {
+            var ct = new CenterTapTransformer
+            {
+                Id = $"T{_transformerCounter + 1}"
+            };
+
+            BeginPlacement(ct, $"{ct.Id} (Orta uçlu trafo — {ct.FormatDisplayValue()}) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
         private void BtnAddThreePhaseLoad_Click(object sender, RoutedEventArgs e)
         {
             var load = new ThreePhaseLoad
@@ -293,6 +303,57 @@ namespace CircuitAnalyzer.WPF
             };
 
             BeginPlacement(zener, $"{zener.Id} (Zener — Vz = 5,1 V) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
+        private void BtnAddLed_Click(object sender, RoutedEventArgs e)
+        {
+            var led = new Diode(DiodeModel.Led)
+            {
+                Id = $"D{_diodeCounter + 1}"
+            };
+
+            BeginPlacement(led, $"{led.Id} (LED — kırmızı, V_F = 1,8 V) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
+        private void BtnAddSchottky_Click(object sender, RoutedEventArgs e)
+        {
+            var schottky = new Diode(DiodeModel.Schottky)
+            {
+                Id = $"D{_diodeCounter + 1}"
+            };
+
+            BeginPlacement(schottky, $"{schottky.Id} (Schottky — V_F = 0,3 V) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
+        private void BtnAddPhotodiode_Click(object sender, RoutedEventArgs e)
+        {
+            var photo = new Diode(DiodeModel.Photo)
+            {
+                Id = $"D{_diodeCounter + 1}"
+            };
+
+            BeginPlacement(photo, $"{photo.Id} (Foto diyot — karanlık) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
+        private void BtnAddTunnel_Click(object sender, RoutedEventArgs e)
+        {
+            var tunnel = new Diode(DiodeModel.Tunnel)
+            {
+                Id = $"D{_diodeCounter + 1}"
+            };
+
+            BeginPlacement(tunnel, $"{tunnel.Id} (Tünel diyot) eklendi — Sürükle/Sağ-tık/Çift-tık");
+        }
+
+        private void BtnAddVaricap_Click(object sender, RoutedEventArgs e)
+        {
+            var varicap = new Varicap
+            {
+                Id = $"C{_capacitorCounter + 1}",
+                Capacitance = 100e-12
+            };
+
+            BeginPlacement(varicap, $"{varicap.Id} (Varikap — 100 pF) eklendi — Sürükle/Sağ-tık/Çift-tık");
         }
 
         /// <summary>

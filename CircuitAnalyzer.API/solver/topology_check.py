@@ -343,6 +343,9 @@ def dangling_warnings(parsed: ParsedCircuit, ignore_nodes: Iterable[str] = ()) -
     for e in parsed.elements:
         if e.element_type not in _DANGLING_TYPES or e.id in done:
             continue
+        # Orta uçlu trafo sekonderinde kullanılmayan yarı (ör. yarım dalga denemesi) boşta kalabilir
+        if e.params.get("center_tap_of"):
+            continue
         loose = [n for n in element_nodes(e)
                  if n != "0" and n not in skip and len(touches[n]) == 1]
         if not loose:

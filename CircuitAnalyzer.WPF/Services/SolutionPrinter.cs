@@ -25,6 +25,8 @@ namespace CircuitAnalyzer.WPF.Services
         public string? Frequency { get; set; }
         public bool IsPracticeMode { get; set; }
         public IReadOnlyList<PracticeQuestionDto>? PracticeQuestions { get; set; }
+        /// <summary>Dalga Şekli girişi orta uçlu trafo ise grafikte ve açıklamada "v_giriş (üst yarı, a–c)" yazılır.</summary>
+        public bool HasCenterTapInput { get; set; }
     }
 
     /// <summary>
@@ -261,7 +263,7 @@ namespace CircuitAnalyzer.WPF.Services
             {
                 // Şekiller (zaman grafiği, güç üçgeni, rezonans eğrisi): konusunu anlatan bölümün
                 // ardına, öyle bölüm yoksa "Sonuçlar"ın önüne. Alıştırma yaprağında yok (cevabı gösterir).
-                var figures = PrintContent.Figures(input.Response);
+                var figures = PrintContent.Figures(input.Response, input.HasCenterTapInput);
                 var sectionTitles = input.Response?.Results?.Explanation?.Select(s => s.Title ?? "").ToList()
                                     ?? new List<string>();
                 var figuresAfterSection = figures.ToLookup(f => PrintContent.AnchorSection(sectionTitles, f.Kind));
@@ -392,12 +394,12 @@ namespace CircuitAnalyzer.WPF.Services
                             }
                         }
 
-                        AddFigures(doc, input.Response, figuresAfterSection[sectionIndex]);
+                        AddFigures(doc, input.Response, figuresAfterSection[sectionIndex], input.HasCenterTapInput);
                     }
                 }
 
                 // Konusu anlatımda bulunamayan şekiller "Sonuçlar"ın hemen önünde
-                AddFigures(doc, input.Response, figuresAfterSection[-1]);
+                AddFigures(doc, input.Response, figuresAfterSection[-1], input.HasCenterTapInput);
 
                 // ═══════════════════════════════════════════════════════
                 //  6. SONUÇ TABLOSU
@@ -594,7 +596,8 @@ namespace CircuitAnalyzer.WPF.Services
                             if (waveformLevelRows.Count > 0)
                             {
                                 var pLvlHead = TableHeading("Seviyeler", 6);
-                                var tblLvls = CreateTable(doc, new[] { "v_i", "v_O", "Diyot durumları" }, new[] { 100.0, 100.0, 320.0 });
+                                string inCol = input.HasCenterTapInput ? Views.AnalysisPanel.CenterTapWaveformInputLabel : "v_i";
+                                var tblLvls = CreateTable(doc, new[] { inCol, "v_O", "Diyot durumları" }, new[] { 100.0, 100.0, 320.0 });
                                 var rg = tblLvls.RowGroups[0];
                                 foreach (var (vIn, vOut, states) in waveformLevelRows)
                                     rg.Rows.Add(CreateRow(doc, new[] { vIn, vOut, states }));
@@ -733,7 +736,7 @@ namespace CircuitAnalyzer.WPF.Services
                         {
                             var pSub = TableHeading("Diyotlar", tableGroups.Count == 0 ? 4 : 8);
 
-                            var tblDiodes = CreateTable(doc, new[] { "Diyot", "Durum", "V_AK", "Akım" }, new[] { 120.0, 110.0, 110.0, 110.0 });
+                            var tblDiodes = CreateTable(doc, new[] { "Diyot", "Durum", "V_AK", "Akım" }, new[] { 180.0, 140.0, 95.0, 95.0 });
                             var rg = tblDiodes.RowGroups[0];
                             foreach (var (name, state, vAk, current) in diodeRows)
                             {
@@ -963,6 +966,7 @@ namespace CircuitAnalyzer.WPF.Services
         internal const double ResonancePlotHeight = 300;
         internal const double ZenerRangePlotHeight = 250;
         internal const double WaveformPlotHeight = 250;
+        internal const double LoadLinePlotHeight = 250;
 
         /// <summary>Grafik görüntüsünün çözünürlük katı: 600 DIP → 1800 px (~270 dpi kâğıtta).</summary>
         private const double PlotPixelScale = 3;
@@ -972,7 +976,7 @@ namespace CircuitAnalyzer.WPF.Services
         /// bölünmez), altında açıklamasıyla. Renkler belgeye bağlı açık temadan gelir; uygulamanın
         /// teması değiştirilmez.
         /// </summary>
-        private static void AddFigures(FlowDocument doc, AnalysisResponseDto? response, IEnumerable<PrintFigure> figures)
+        private static void AddFigures(FlowDocument doc, AnalysisResponseDto? response, IEnumerable<PrintFigure> figures, bool hasCenterTapInput = false)
         {
             if (response == null)
                 return;
@@ -981,7 +985,7 @@ namespace CircuitAnalyzer.WPF.Services
                 UIElement? body;
                 try
                 {
-                    body = BuildFigureBody(doc, response, figure.Kind);
+                    body = BuildFigureBody(doc, response, figure.Kind, hasCenterTapInput);
                 }
                 catch (Exception ex)
                 {
@@ -1022,7 +1026,7 @@ namespace CircuitAnalyzer.WPF.Services
             }
         }
 
-        private static UIElement? BuildFigureBody(FlowDocument doc, AnalysisResponseDto response, PrintFigureKind kind)
+        private static UIElement? BuildFigureBody(FlowDocument doc, AnalysisResponseDto response, PrintFigureKind kind, bool hasCenterTapInput = false)
         {
             switch (kind)
             {
@@ -1080,8 +1084,20 @@ namespace CircuitAnalyzer.WPF.Services
                     return PlotImage(doc, plot =>
                         Views.WaveformPlotView.BuildPlot(plot, data, scale, unit,
                             Views.PlotMarkers.DataWidthPx(FigureWidth), Views.PlotMarkers.DataHeightPx(WaveformPlotHeight),
-                            c => ScottColor(doc, c)),
+                            c => ScottColor(doc, c),
+                            isCenterTap: hasCenterTapInput),
                         FigureWidth, WaveformPlotHeight, 0);
+                }
+                case PrintFigureKind.LoadLinePlot:
+                {
+                    var data = response.LoadLineResult;
+                    if (data == null)
+                        return null;
+                    return PlotImage(doc, plot =>
+                        Views.LoadLinePlotView.BuildPlot(plot, data, "V_D (V)", "I_D (mA)", 1e3,
+                            Views.PlotMarkers.DataWidthPx(FigureWidth), Views.PlotMarkers.DataHeightPx(LoadLinePlotHeight),
+                            c => ScottColor(doc, c)),
+                        FigureWidth, LoadLinePlotHeight, 0);
                 }
                 case PrintFigureKind.PowerTriangle:
                 {

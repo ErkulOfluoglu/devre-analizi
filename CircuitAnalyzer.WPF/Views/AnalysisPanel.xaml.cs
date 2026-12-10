@@ -21,6 +21,7 @@ public partial class AnalysisPanel : UserControl
     public event EventHandler<ResonanceDto>? EnlargeResonanceRequested;
     public event EventHandler<ZenerRangeDto>? EnlargeZenerRangeRequested;
     public event EventHandler<WaveformResultDto>? EnlargeWaveformRequested;
+    public event EventHandler<LoadLineDto>? EnlargeLoadLineRequested;
 
     private BackendState _backendState = BackendState.Starting;
     private bool _isBusy;

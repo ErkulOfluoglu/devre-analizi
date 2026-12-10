@@ -140,8 +140,12 @@ public partial class AnalysisPanel
         return candidates.Contains(preferred, StringComparer.Ordinal) ? preferred : null;
     }
 
-    public void SetAvailableWaveformOutputs(IEnumerable<CircuitElement> elements) =>
-        SetAvailableWaveformOutputIds(WaveformOutputIds(elements));
+    public void SetAvailableWaveformOutputs(IEnumerable<CircuitElement> elements)
+    {
+        var list = elements as IReadOnlyCollection<CircuitElement> ?? elements.ToList();
+        SetCenterTapSources(list);
+        SetAvailableWaveformOutputIds(WaveformOutputIds(list));
+    }
 
     public void SetAvailableWaveformOutputIds(IReadOnlyList<string> outputIds)
     {

@@ -35,7 +35,7 @@ from parser.netlist_parser import (
     ParsedCircuit, ParsedElement, ElementType,
     CURRENT_SOURCES, VOLTAGE_SOURCES,
     circuit_at_time, has_switches, element_nodes,
-    lcapy_sense_map, lcapy_transformer_map, transformer_floating_ties, transformers,
+    lcapy_name, lcapy_sense_map, lcapy_transformer_map, transformer_floating_ties, transformers,
 )
 
 
@@ -352,6 +352,11 @@ def _solve(parsed: ParsedCircuit, frequency: float) -> _Solution:
     for e in elems:
         if e.element_type in CURRENT_SOURCES:
             currents[e.id] = -currents[e.id]
+    # Gizli lcapy adları (orta uçlu trafo yarıları, diyot eşdeğer kaynakları) aynı akımı verir
+    for e in elems:
+        lname = lcapy_name(e)
+        if lname != e.id and e.id in currents:
+            currents[lname] = currents[e.id]
     return _Solution(volts, currents)
 
 

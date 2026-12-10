@@ -19,10 +19,14 @@ namespace CircuitAnalyzer.WPF.Views
         public event EventHandler? EnlargeClicked;
 
         private WaveformResultDto? _data;
+        private bool _isCenterTap;
         private double _timeScale = 1.0;
         private string _timeUnit = "s";
         private ScottPlot.Plottables.Crosshair? _crosshair;
         private bool _builtForSize;
+
+        /// <summary>Giriş eğrisinin açıklama etiketi (testler ve büyütme için).</summary>
+        internal string InputLegendText => AnalysisPanel.WaveformInputLabel(_isCenterTap);
 
         public bool IsEnlarged
         {
@@ -58,9 +62,10 @@ namespace CircuitAnalyzer.WPF.Views
             return TransientPlotView.TimeUnitFor(maxT);
         }
 
-        public void LoadData(WaveformResultDto data)
+        public void LoadData(WaveformResultDto data, bool isCenterTap = false)
         {
             _data = data;
+            _isCenterTap = isCenterTap;
             if (data == null)
                 return;
 
@@ -76,7 +81,7 @@ namespace CircuitAnalyzer.WPF.Views
             double w = PlotMarkers.DataWidthPx(PlotWaveform.ActualWidth);
             double h = PlotMarkers.DataHeightPx(PlotWaveform.ActualHeight);
             _builtForSize = w > 0 && h > 0;
-            _crosshair = BuildPlot(PlotWaveform.Plot, _data, _timeScale, _timeUnit, w, h, GetThemeColor);
+            _crosshair = BuildPlot(PlotWaveform.Plot, _data, _timeScale, _timeUnit, w, h, GetThemeColor, _isCenterTap);
             PlotWaveform.Refresh();
         }
 
@@ -97,7 +102,8 @@ namespace CircuitAnalyzer.WPF.Views
             string timeUnit,
             double dataWidth,
             double dataHeight,
-            Func<string, ScottPlot.Color> color)
+            Func<string, ScottPlot.Color> color,
+            bool isCenterTap = false)
         {
             plot.Clear();
 
@@ -135,7 +141,7 @@ namespace CircuitAnalyzer.WPF.Views
                 sIn.LineWidth = 1.8f;
                 sIn.LinePattern = ScottPlot.LinePattern.Dashed;
                 sIn.MarkerSize = 0;
-                sIn.LegendText = "Giriş v_i";
+                sIn.LegendText = AnalysisPanel.WaveformInputLabel(isCenterTap);
             }
 
             if (hasOut)
@@ -233,7 +239,8 @@ namespace CircuitAnalyzer.WPF.Views
             PlotWaveform.Refresh();
 
             bool hasIn = _data.VIn != null && _data.VIn.Count == _data.T.Count;
-            string inPart = hasIn ? $", v_i = {TurkishNumber.FormatDisplay(_data.VIn![bestIdx], "G4")} V" : "";
+            string inSym = _isCenterTap ? AnalysisPanel.CenterTapWaveformInputLabel : "v_i";
+            string inPart = hasIn ? $", {inSym} = {TurkishNumber.FormatDisplay(_data.VIn![bestIdx], "G4")} V" : "";
             TxtHover.Text = $"t = {TurkishNumber.FormatDisplay(nearestT, "G4")} {_timeUnit}{inPart}, v_O = {TurkishNumber.FormatDisplay(nearestOut, "G4")} V";
             SubscriptText.Apply(TxtHover);
         }

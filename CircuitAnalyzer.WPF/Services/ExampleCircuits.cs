@@ -68,6 +68,12 @@ namespace CircuitAnalyzer.WPF.Services
             DcZenerVoltageRegulator,
             AcHalfWaveRectifierSi,
             AcClamperSiSquare,
+            DcRedLedWithResistor,
+            DcPhotodiodeLightSwitch,
+            AcVaricapResonance,
+            DcTunnelDiodeThreePoints,
+            DcTunnelDiodeSinglePoint,
+            AcCenterTapFullWaveRectifierSi,
         };
 
         // ═══════════════════════════════════════════════════════
@@ -490,6 +496,148 @@ namespace CircuitAnalyzer.WPF.Services
             c.Connect(d1.Pins[1], r1.Pins[0]);
             c.Connect(src.Pins[1], gnd.Pins[0]);
             c.Connect(d1.Pins[0], gnd.Pins[0]);
+            c.Connect(r1.Pins[1], gnd.Pins[0]);
+            return c;
+        }
+
+        /// <summary>
+        /// Kırmızı LED ve ön direnç: V1 = 5 V → R1 = 220 Ω → D1 (kırmızı LED, V_F = 1,8 V, I_FM = 15 mA) → GND.
+        /// I = (5 − 1,8) / 220 ≈ 14,55 mA (I_FM sınırının altında, LED yanar).
+        /// </summary>
+        public static ExampleCircuit DcRedLedWithResistor() => LayoutSeriesShunt(
+            new ExampleCircuit
+            {
+                Name = "LED: kırmızı LED ve ön direnç",
+                Description = "5 V DC kaynak, 220 Ω ön direnç ve kırmızı LED (V_F = 1,8 V, I_FM = 15 mA). I ≈ 14,5 mA.",
+                SuggestedAnalysisType = AnalysisTypes.Nodal,
+            },
+            new VoltageSource { Value = 5 }, "V1",
+            new Resistor { Value = 220 }, "R1",
+            new Diode(DiodeModel.Led), "D1");
+
+        /// <summary>
+        /// Foto diyot anahtarı: V1 = 9 V → R1 = 1 kΩ → ters bağlı aydınlık foto diyot (katot dirençte, anot GND'de).
+        /// Aydınlıkta ters kısa devre (I = 9 mA); ışığı kapatınca yalıtımda (I = 0 A).
+        /// </summary>
+        public static ExampleCircuit DcPhotodiodeLightSwitch()
+        {
+            var c = new ExampleCircuit
+            {
+                Name = "Foto diyot: ışıkla çalışan anahtar",
+                Description = "9 V DC kaynak, 1 kΩ direnç ve ters bağlı aydınlık foto diyot (I = 9 mA). Işığı kapatıp sonucu karşılaştırın.",
+                SuggestedAnalysisType = AnalysisTypes.Nodal,
+            };
+
+            var v1 = c.Add(new VoltageSource { Value = 9 }, "V1", 100, 200, 90);
+            var r1 = c.Add(new Resistor { Value = 1000 }, "R1", 200, 100);
+            // 270° döndürme: Pins[1] (Katot) üstte dirençte, Pins[0] (Anot) altta GND'de (ters polarma)
+            var d1 = c.Add(new Diode(DiodeModel.Photo) { PhotoLit = true }, "D1", 300, 200, 270);
+            var gnd = c.Add(new GroundElement(), "GND1", 220, 300);
+
+            c.Connect(r1.Pins[0], v1.Pins[0]);
+            c.Connect(r1.Pins[1], d1.Pins[1]);
+            c.Connect(v1.Pins[1], gnd.Pins[0]);
+            c.Connect(d1.Pins[0], gnd.Pins[0]);
+            return c;
+        }
+
+        /// <summary>
+        /// Varikap istasyon ayarı (rezonans): AC kaynak → R1 = 10 kΩ → [L1 = 100 µH ∥ C1 = 100 pF (varikap)] → GND.
+        /// Rezonans frekansı f₀ = 1 / (2π√(L·C)) ≈ 1,59 MHz.
+        /// </summary>
+        public static ExampleCircuit AcVaricapResonance()
+        {
+            var c = new ExampleCircuit
+            {
+                Name = "Varikap: istasyon ayarı (rezonans)",
+                Description = "AC kaynak → R1 = 10 kΩ → L1 = 100 µH ∥ C1 = 100 pF (varikap). Rezonans frekansı f₀ ≈ 1,59 MHz.",
+                SuggestedAnalysisType = AnalysisTypes.Resonance,
+            };
+
+            var vac = c.Add(new AcVoltageSource
+            {
+                Amplitude = 1,
+                Frequency = 1_590_000,
+                Phase = 0,
+                InputMode = AcInputMode.Physical,
+                ValueKind = AcValueKind.Rms,
+            }, "VAC1", 100, 200, 90);
+            var r1 = c.Add(new Resistor { Value = 10_000 }, "R1", 200, 100);
+            var l1 = c.Add(new Inductor { Value = 100e-6 }, "L1", 320, 200, 90);
+            // 270° döndürme: ters polarma yönü (Katot üstte, Anot GND'de)
+            var c1 = c.Add(new Varicap { Capacitance = 100e-12 }, "C1", 460, 200, 270);
+            var gnd = c.Add(new GroundElement(), "GND1", 300, 320);
+
+            c.Connect(r1.Pins[0], vac.Pins[0]);
+            c.Connect(r1.Pins[1], l1.Pins[0]);
+            c.Connect(l1.Pins[0], c1.Pins[1]);
+            c.Connect(vac.Pins[1], gnd.Pins[0]);
+            c.Connect(l1.Pins[1], gnd.Pins[0]);
+            c.Connect(c1.Pins[0], gnd.Pins[0]);
+            return c;
+        }
+
+        /// <summary>
+        /// Tünel diyot (üç çalışma noktası): V1 = 1 V → R1 = 100 Ω → D1 (tünel diyot, örnek değerler) → GND.
+        /// Yük doğrusu eğriyi üç noktada keser: Q1 (kararlı, tünel), Q2 (kararsız, negatif direnç), Q3 (kararlı, klasik diyot).
+        /// </summary>
+        public static ExampleCircuit DcTunnelDiodeThreePoints() => LayoutSeriesShunt(
+            new ExampleCircuit
+            {
+                Name = "Tünel diyot: üç çalışma noktası (yük doğrusu)",
+                Description = "1 V DC kaynak, 100 Ω direnç ve tünel diyot (I_P = 10 mA, V_P = 0,1 V, I_V = 1 mA, V_V = 0,4 V, V_F = 0,6 V). Yük doğrusu eğriyi üç noktada keser.",
+                SuggestedAnalysisType = AnalysisTypes.Nodal,
+            },
+            new VoltageSource { Value = 1 }, "V1",
+            new Resistor { Value = 100 }, "R1",
+            new Diode(DiodeModel.Tunnel), "D1");
+
+        /// <summary>
+        /// Tünel diyot (tek çalışma noktası): V1 = 1 V → R1 = 50 Ω → D1 (tünel diyot, örnek değerler) → GND.
+        /// Yük doğrusu tepe noktasının üstünden geçer ve eğriyi yalnızca klasik diyot bölgesinde tek noktada keser.
+        /// </summary>
+        public static ExampleCircuit DcTunnelDiodeSinglePoint() => LayoutSeriesShunt(
+            new ExampleCircuit
+            {
+                Name = "Tünel diyot: tek çalışma noktası",
+                Description = "1 V DC kaynak, 50 Ω direnç ve tünel diyot (örnek değerler). Yük doğrusu eğriyi tek noktada keser.",
+                SuggestedAnalysisType = AnalysisTypes.Nodal,
+            },
+            new VoltageSource { Value = 1 }, "V1",
+            new Resistor { Value = 50 }, "R1",
+            new Diode(DiodeModel.Tunnel), "D1");
+
+        /// <summary>
+        /// Orta uçlu tam dalga doğrultucu (Si): T1 (2×12 V etkin, 50 Hz) → D1 (a→çıkış), D2 (b→çıkış) →
+        /// R1 = 1 kΩ (çıkış→orta uç c), GND1 orta uçta. Her iki yarı periyotta da yükten aynı yönde akım geçer.
+        /// </summary>
+        public static ExampleCircuit AcCenterTapFullWaveRectifierSi()
+        {
+            var c = new ExampleCircuit
+            {
+                Name = "Orta uçlu tam dalga doğrultucu (Si)",
+                Description = "2×12 V etkin (50 Hz) orta uçlu trafo, D1–D2 Si diyotları ve R1 = 1 kΩ yük. Dalga Şekli ile tam dalga doğrultmayı inceleyin.",
+                SuggestedAnalysisType = AnalysisTypes.Waveform,
+                SuggestedWaveformOutput = "R1",
+            };
+
+            var t1 = c.Add(new CenterTapTransformer
+            {
+                Value = 12,
+                Frequency = 50,
+                ValueKind = AcValueKind.Rms,
+            }, "T1", 80, 140);
+            var d1 = c.Add(new Diode(DiodeModel.Si), "D1", 280, 80);
+            // 180° döndürme: Pins[0] sağdaki çıkış düğümünde, Pins[1] soldaki orta uçta (v_O = V_çıkış − V_c ≥ 0)
+            var r1 = c.Add(new Resistor { Value = 1000 }, "R1", 280, 160, 180);
+            var d2 = c.Add(new Diode(DiodeModel.Si), "D2", 280, 240);
+            var gnd = c.Add(new GroundElement(), "GND1", 220, 200);
+
+            c.Connect(d1.Pins[0], t1.Pins[0]);
+            c.Connect(d2.Pins[0], t1.Pins[2]);
+            c.Connect(d1.Pins[1], r1.Pins[0]);
+            c.Connect(d2.Pins[1], r1.Pins[0]);
+            c.Connect(t1.Pins[1], r1.Pins[1]);
             c.Connect(r1.Pins[1], gnd.Pins[0]);
             return c;
         }

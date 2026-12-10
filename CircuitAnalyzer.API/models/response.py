@@ -704,28 +704,92 @@ class WattmeterReading(BaseModel):
     p: float = Field(..., description="Okunan aktif güç (W)")
 
 
+TunnelRegion = Literal["REVERSE", "TUNNEL", "PEAK", "NEGATIVE", "VALLEY", "DIFFUSION"]
+
+
 class DiodeResult(BaseModel):
     """
     Diyot veya zener diyotun çözümdeki durumu (Faz 4a / 4b, DC).
     Doğru iletimde (ON) yerine + ucu anotta V_T kaynağı, ters iletimde (ZENER) yerine
     + ucu katotta V_Z kaynağı, yalıtımda (OFF) açık devre konur.
+    Tünel diyotta (TUNNEL) çalışma noktası yük doğrusuyla eğri üzerinde bulunur.
     """
     id: str = Field(..., description="Diyot kimliği (ör: D1)")
-    model: Literal["IDEAL", "SI", "GE", "ZENER"] = Field(..., description="Diyot modeli")
-    v_t: float = Field(..., description="Doğru polarma eşik gerilimi V_T / V_F (V): ideal 0, Si/Zener 0,7, Ge 0,3")
+    model: Literal["IDEAL", "SI", "GE", "ZENER", "LED", "IRLED", "SCHOTTKY", "CUSTOM", "PHOTO", "TUNNEL"] = Field(
+        ..., description="Diyot modeli")
+    v_t: float = Field(
+        ..., description="Doğru polarma eşik gerilimi V_T / V_F (V): ideal 0, Si/Zener/foto 0,7, Ge/Schottky 0,3, LED renge göre; tünel diyotta 0")
     vz: Optional[float] = Field(
-        default=None, description="Zener kırılma gerilimi V_Z (V); normal diyotlarda null")
+        default=None, description="Zener kırılma gerilimi V_Z (V); zener dışı diyotlarda null")
     izm: Optional[float] = Field(
-        default=None, description="En büyük zener akımı I_ZM (A); belirtilmediyse veya normal diyotlarda null")
-    state: Literal["ON", "ZENER", "OFF"] = Field(
-        ..., description="ON: doğru iletimde, ZENER: ters iletimde (zener bölgesi), OFF: yalıtımda")
+        default=None, description="En büyük zener akımı I_ZM (A); belirtilmediyse veya zener dışı diyotlarda null")
+    color: Optional[str] = Field(
+        default=None, description="LED rengi (RED, YELLOW, ORANGE, GREEN, BLUE); LED dışı diyotlarda null")
+    i_fm: Optional[float] = Field(
+        default=None, description="En büyük ileri akım I_FM (A); LED, IR LED veya özel diyot için belirtildiyse dolu, yoksa null")
+    light: Optional[bool] = Field(
+        default=None, description="Foto diyot ışık durumu (True: aydınlık, False: karanlık); diğer diyotlarda null")
+    state: Literal["ON", "ZENER", "OFF", "TUNNEL"] = Field(
+        ..., description=("ON: doğru iletimde, ZENER: ters iletimde (zener bölgesi / aydınlık foto diyot), "
+                          "OFF: yalıtımda, TUNNEL: çalışma noktası eğri üzerinde (bölge region alanında)"))
+    region: Optional[TunnelRegion] = Field(
+        default=None, description="Tünel diyot çalışma bölgesi (REVERSE/TUNNEL/PEAK/NEGATIVE/VALLEY/DIFFUSION); diğer modellerde null")
+    ip: Optional[float] = Field(
+        default=None, description="Tünel diyot tepe akımı I_P (A); diğer modellerde null")
+    vp: Optional[float] = Field(
+        default=None, description="Tünel diyot tepe gerilimi V_P (V); diğer modellerde null")
+    iv: Optional[float] = Field(
+        default=None, description="Tünel diyot çukur akımı I_V (A); diğer modellerde null")
+    vv: Optional[float] = Field(
+        default=None, description="Tünel diyot çukur gerilimi V_V (V); diğer modellerde null")
+    vf: Optional[float] = Field(
+        default=None, description="Tünel diyot klasik diyot bölgesinde I_P'ye ulaşılan gerilim V_F (V); diğer modellerde null")
     v_ak: Optional[float] = Field(
         default=None,
-        description="Anot–katot gerilimi V_AK = V_A − V_K (V; zener bölgesinde ≈ −V_Z); bir ucu boştaysa null")
+        description="Anot–katot gerilimi V_AK = V_A − V_K (V; zener bölgesinde ≈ −V_Z, tünel diyotta V_Q); bir ucu boştaysa null")
     i: float = Field(
         ...,
         description=("Diyot akımı (A): ON durumunda anot → katot (I_AK ≥ 0), ZENER durumunda "
-                     "katot → anot yönünde POZİTİF zener akımı (I_Z = I_KA ≥ 0), OFF durumunda 0"))
+                     "katot → anot yönünde POZİTİF ters iletim akımı (I_KA ≥ 0), TUNNEL durumunda "
+                     "işaretli I_Q (anot → katot), OFF durumunda 0"))
+
+
+class LoadLineXY(BaseModel):
+    """Yük doğrusu grafiğinde bir (V, I) noktası."""
+    v: float = Field(..., description="Diyot gerilimi V_D (V)")
+    i: float = Field(..., description="Diyot akımı I_D (A)")
+
+
+class LoadLinePoint(BaseModel):
+    """Yük doğrusu ile tünel diyot eğrisinin bir kesişim (çalışma) noktası."""
+    name: str = Field(..., description="Nokta adı (Q1, Q2, Q3)")
+    v: float = Field(..., description="Çalışma noktası gerilimi V_Q (V)")
+    i: float = Field(..., description="Çalışma noktası akımı I_Q (A)")
+    region: TunnelRegion = Field(..., description="Çalışma bölgesi")
+    stable: Optional[bool] = Field(
+        default=None,
+        description="True: kararlı, False: kararsız (3 noktada orta nokta), null: sınırda veya L/C'ye bağlı")
+
+
+class LoadLineSummary(BaseModel):
+    """Tünel diyot yük doğrusu özeti (Faz 4a-3)."""
+    device_id: str = Field(..., description="Tünel diyot kimliği (ör: D1)")
+    v_th: Optional[float] = Field(
+        default=None, description="Thevenin gerilimi V_th (V); R_th sonsuzsa (akım kaynağıyla sürülüyorsa) null")
+    r_th: Optional[float] = Field(
+        default=None, description="Thevenin direnci R_th (Ω); akım kaynağıyla sürülüyorsa null")
+    i_sc: float = Field(..., description="V_D = 0'daki yük doğrusu akımı (A)")
+    curve: List[LoadLineXY] = Field(
+        default_factory=list, description="Parçalı doğrusal eğrinin eksen aralığındaki köşe noktaları (artan V)")
+    v_min: float = Field(..., description="Grafik yatay eksen alt sınırı (V)")
+    v_max: float = Field(..., description="Grafik yatay eksen üst sınırı (V)")
+    i_min: float = Field(..., description="Grafik düşey eksen alt sınırı (A)")
+    i_max: float = Field(..., description="Grafik düşey eksen üst sınırı (A)")
+    peak: LoadLineXY = Field(..., description="Tepe noktası (V_P, I_P)")
+    valley: LoadLineXY = Field(..., description="Çukur noktası (V_V, I_V)")
+    points: List[LoadLinePoint] = Field(
+        default_factory=list, description="Artan V sırasıyla tüm kesişim noktaları (Q1..Q3)")
+    chosen: int = Field(..., description="Seçilen çalışma noktasının points içindeki indeksi")
 
 
 class ZenerRangeStep(BaseModel):
@@ -805,7 +869,11 @@ class WaveformDiodeTrace(BaseModel):
 
 class WaveformBookFormula(BaseModel):
     """Ders kitabı doğrultucu V_DC formülü (yalnızca tanınan sinüs doğrultucu topolojilerinde)."""
-    name: Literal["Yarım dalga doğrultucu", "Tam dalga (köprü) doğrultucu"] = Field(
+    name: Literal[
+        "Yarım dalga doğrultucu",
+        "Tam dalga (köprü) doğrultucu",
+        "Tam dalga (orta uçlu) doğrultucu",
+    ] = Field(
         ..., description="Tanınan doğrultucu türü")
     text: str = Field(..., description="Türkçe kitap formülü ve sayısal sonucu")
     value: float = Field(..., description="Kitap formülünden hesaplanan V_DC değeri (V)")
@@ -937,6 +1005,9 @@ class AnalysisResults(BaseModel):
     waveform: SkipJsonSchema[Optional[WaveformSummary]] = Field(
         default=None, exclude=True,
         description="İç kullanım: Dalga Şekli özeti; API yanıtına AnalysisResponse.waveform olarak taşınır")
+    load_line: SkipJsonSchema[Optional[LoadLineSummary]] = Field(
+        default=None, exclude=True,
+        description="İç kullanım: tünel diyot yük doğrusu özeti; API yanıtına AnalysisResponse.load_line olarak taşınır")
 
 
 # ═══════════════════════════════════════════════════════
@@ -1013,6 +1084,10 @@ class AnalysisResponse(BaseModel):
         default=None,
         description=("Dalga Şekli (WAVEFORM) yöntemi özeti: iki periyotluk v_in/v_out taraması, "
                      "diyot iletim aralıkları ve V_DC; yalnızca uygulanabildiyse dolu, aksi hâlde null"))
+    load_line: SkipJsonSchema[Optional[LoadLineSummary]] = Field(
+        default=None,
+        description=("Tünel diyot yük doğrusu özeti (Thevenin eşdeğeri, parçalı eğri, kesişim "
+                     "noktaları ve seçilen çalışma noktası); yalnızca tünel diyotlu çözümde dolu, aksi hâlde null"))
     warnings: List[str] = Field(
         default_factory=list,
         description=(

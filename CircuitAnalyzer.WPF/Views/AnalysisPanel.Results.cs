@@ -231,6 +231,28 @@ public partial class AnalysisPanel
             ResultsContainer.Children.Add(resCard);
         }
 
+        // Yük Doğrusu ve Çalışma Noktası Kartı (tünel diyot, ileride BJT)
+        var loadLineData = response.LoadLineResult;
+        if (loadLineData != null)
+        {
+            var llCard = new Border
+            {
+                Padding = new Thickness(12),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            llCard.SetResourceReference(StyleProperty, "Card.Embedded");
+
+            var llView = new LoadLinePlotView();
+            llView.LoadData(loadLineData);
+            llView.EnlargeClicked += (_, _) =>
+            {
+                EnlargeLoadLineRequested?.Invoke(this, loadLineData);
+            };
+
+            llCard.Child = llView;
+            ResultsContainer.Children.Add(llCard);
+        }
+
         bool hasExplanation = response.Results?.Explanation != null && response.Results.Explanation.Count > 0;
         _resultsPanel = BuildResultsPanel(response);
 

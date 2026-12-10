@@ -13,6 +13,7 @@ namespace CircuitAnalyzer.WPF.Services
         ResonanceCurve,
         ZenerRangePlot,
         WaveformPlot,
+        LoadLinePlot,
     }
 
     internal sealed record PrintFigure(PrintFigureKind Kind, string Caption);
@@ -118,12 +119,12 @@ namespace CircuitAnalyzer.WPF.Services
             return diodes
                 .Select(d =>
                 {
-                    string modelText = AnalysisPanel.FormatDiodeModel(d.Model);
-                    if (string.Equals(d.Model?.Trim(), "ZENER", StringComparison.OrdinalIgnoreCase) && d.Vz.HasValue)
-                        modelText = $"{modelText} {AnalysisPanel.FormatDiodeVoltage(d.Vz.Value)}";
+                    string modelText = string.Equals(d.Model?.Trim(), "ZENER", StringComparison.OrdinalIgnoreCase) && d.Vz.HasValue
+                        ? $"{AnalysisPanel.FormatDiodeModel(d.Model)} {AnalysisPanel.FormatDiodeVoltage(d.Vz.Value)}"
+                        : AnalysisPanel.FormatDiodeModel(d);
                     return (
                         $"{d.Id} ({modelText})",
-                        AnalysisPanel.FormatDiodeState(d.State),
+                        AnalysisPanel.FormatDiodeState(d),
                         AnalysisPanel.FormatDiodeVoltage(d.VAk),
                         UnicodeMinus(EngFormat.Format(d.I, "A")));
                 })
@@ -267,7 +268,7 @@ namespace CircuitAnalyzer.WPF.Services
         /// (<see cref="AnalysisPanel"/>.ShowFullResults): geçici durum grafiği, güç üçgeni (güç ve üç faz),
         /// rezonans eğrisi. Veri yoksa şekil de açıklama da yoktur.
         /// </summary>
-        public static List<PrintFigure> Figures(AnalysisResponseDto? response)
+        public static List<PrintFigure> Figures(AnalysisResponseDto? response, bool hasCenterTapInput = false)
         {
             var list = new List<PrintFigure>();
             if (response == null)
@@ -287,7 +288,10 @@ namespace CircuitAnalyzer.WPF.Services
                 list.Add(new PrintFigure(PrintFigureKind.ZenerRangePlot, ZenerRangeCaption(zr)));
 
             if (response.WaveformResult is { T.Count: > 0, VOut.Count: > 0 } wf)
-                list.Add(new PrintFigure(PrintFigureKind.WaveformPlot, WaveformCaption(wf)));
+                list.Add(new PrintFigure(PrintFigureKind.WaveformPlot, WaveformCaption(wf, hasCenterTapInput)));
+
+            if (response.LoadLineResult is { Curve.Count: > 0 } ll)
+                list.Add(new PrintFigure(PrintFigureKind.LoadLinePlot, LoadLineCaption(ll)));
 
             return list;
         }
@@ -342,11 +346,20 @@ namespace CircuitAnalyzer.WPF.Services
                 "kesikli dikey çizgiler sınırları, noktalar sağlama değerlerini gösterir.");
         }
 
-        public static string WaveformCaption(WaveformResultDto data)
+        public static string WaveformCaption(WaveformResultDto data, bool isCenterTap = false)
         {
+            string inputLabel = isCenterTap
+                ? AnalysisPanel.CenterTapWaveformInputLabel
+                : "giriş v_i";
             return UnicodeMinus(
-                $"Dalga şekli grafiği: kesikli çizgi giriş v_i, düz çizgi çıkış v_O. " +
+                $"Dalga şekli grafiği: kesikli çizgi {inputLabel}, düz çizgi çıkış v_O. " +
                 $"{AnalysisPanel.FormatWaveformExtrema(data)} · {AnalysisPanel.FormatWaveformDcNumeric(data)}.");
+        }
+
+        public static string LoadLineCaption(LoadLineDto data)
+        {
+            string summary = LoadLinePlotView.FormatSubtitle(data);
+            return UnicodeMinus($"Yük doğrusu ve çalışma noktası: {summary}.");
         }
 
         /// <summary>
@@ -363,6 +376,7 @@ namespace CircuitAnalyzer.WPF.Services
                 PrintFigureKind.PowerTriangle => new[] { "Güç Üçgeni", "Güç" },
                 PrintFigureKind.ZenerRangePlot => new[] { "Sağlama", "Çalışma Aralığı" },
                 PrintFigureKind.WaveformPlot => new[] { "Dalga Şekli", "Çıkış Dalga Şekli", "Ortalama Değer", "Kenetleme" },
+                PrintFigureKind.LoadLinePlot => new[] { "Yük Doğrusu", "Çalışma Noktası" },
                 _ => Array.Empty<string>()
             };
             foreach (string anchor in anchors)

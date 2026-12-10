@@ -76,6 +76,7 @@ public class ExampleCircuitsTests : IClassFixture<BackendFixture>
             AnalysisTypes.Superposition,
             AnalysisTypes.Millman,
             AnalysisTypes.SourceTransform,
+            AnalysisTypes.Resonance,
             AnalysisTypes.ZenerRange,
             AnalysisTypes.Waveform,
         };
