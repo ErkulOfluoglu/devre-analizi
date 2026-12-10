@@ -112,6 +112,7 @@ namespace CircuitAnalyzer.WPF.Views
             var subTextCol = color("Brush.Text.Secondary");
             var gridCol = color("Brush.Border.Default");
             var outCol = color("Brush.Accent");
+            var dcCol = color("Brush.Success");
 
             plot.FigureBackground.Color = bgCol;
             plot.DataBackground.Color = bgCol;
@@ -154,6 +155,35 @@ namespace CircuitAnalyzer.WPF.Views
                 sOut.LegendText = "Çıkış v_O";
             }
 
+            // Kondansatörlü filtrede kararlı hâl V_DC düzeyi kesikli yatay çizgi ve küçük etiketle gösterilir
+            double xMin = n > 0 ? tVals.Where(double.IsFinite).DefaultIfEmpty(0.0).Min() : 0.0;
+            double xMax = n > 0 ? tVals.Where(double.IsFinite).DefaultIfEmpty(1.0).Max() : 1.0;
+            if (xMax <= xMin) xMax = xMin + 1.0;
+
+            if (data.Filter is { } filter && double.IsFinite(filter.VDc))
+            {
+                yCandidates.Add(filter.VDc);
+                var dcLine = plot.Add.HorizontalLine(filter.VDc);
+                dcLine.Color = dcCol;
+                dcLine.LineWidth = 1.5f;
+                dcLine.LinePattern = ScottPlot.LinePattern.Dashed;
+
+                // Sağ üstteki açıklama kutusuyla çakışmasın diye sol kenarda konumlanır
+                // Grafik yazı tipi alt simge çizmez; alt çizgi görünmesin diye düz yazı ("VDC") kullanılır
+                var dcLabel = plot.Add.Text(SubscriptText.Plain("V_DC"), xMin, filter.VDc);
+                dcLabel.LabelFontSize = 11f;
+                dcLabel.LabelBold = true;
+                dcLabel.LabelFontColor = dcCol;
+                dcLabel.LabelBackgroundColor = bgCol;
+                dcLabel.LabelBorderColor = gridCol;
+                dcLabel.LabelBorderWidth = 1;
+                dcLabel.LabelBorderRadius = 4;
+                dcLabel.LabelPadding = 3;
+                dcLabel.LabelAlignment = Alignment.LowerLeft;
+                dcLabel.LabelOffsetX = 6;
+                dcLabel.LabelOffsetY = -3;
+            }
+
             if (hasIn || hasOut)
             {
                 plot.ShowLegend(Alignment.UpperRight);
@@ -161,10 +191,6 @@ namespace CircuitAnalyzer.WPF.Views
                 plot.Legend.FontColor = textCol;
                 plot.Legend.OutlineColor = gridCol;
             }
-
-            double xMin = n > 0 ? tVals.Where(double.IsFinite).DefaultIfEmpty(0.0).Min() : 0.0;
-            double xMax = n > 0 ? tVals.Where(double.IsFinite).DefaultIfEmpty(1.0).Max() : 1.0;
-            if (xMax <= xMin) xMax = xMin + 1.0;
 
             double yMin = yCandidates.Min();
             double yMax = yCandidates.Max();

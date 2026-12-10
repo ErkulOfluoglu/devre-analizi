@@ -853,6 +853,35 @@ namespace CircuitAnalyzer.WPF.Services
         [JsonPropertyName("rc_note")] public string? RcNote { get; set; }
     }
 
+    public sealed class WaveformFilterBookDto
+    {
+        [JsonPropertyName("v_r")] public double VR { get; set; }
+        [JsonPropertyName("v_dc")] public double VDc { get; set; }
+        [JsonPropertyName("rf")] public double Rf { get; set; }
+        [JsonPropertyName("ratio")] public double Ratio { get; set; }
+        [JsonPropertyName("within_10pct")] public bool Within10Pct { get; set; }
+    }
+
+    public sealed class WaveformFilterDto
+    {
+        [JsonPropertyName("capacitor_id")] public string CapacitorId { get; set; } = "";
+        [JsonPropertyName("load_id")] public string LoadId { get; set; } = "";
+        [JsonPropertyName("c")] public double C { get; set; }
+        [JsonPropertyName("r_l")] public double RL { get; set; }
+        [JsonPropertyName("tau")] public double Tau { get; set; }
+        [JsonPropertyName("ripple_frequency")] public double RippleFrequency { get; set; }
+        [JsonPropertyName("drop")] public double Drop { get; set; }
+        [JsonPropertyName("v_peak")] public double VPeak { get; set; }
+        [JsonPropertyName("v_max")] public double VMax { get; set; }
+        [JsonPropertyName("v_min")] public double VMin { get; set; }
+        [JsonPropertyName("v_r")] public double VR { get; set; }
+        [JsonPropertyName("v_dc")] public double VDc { get; set; }
+        [JsonPropertyName("rf")] public double Rf { get; set; }
+        /// <summary>Diyotların dalgalılık periyodu içindeki iletim oranı (0…1).</summary>
+        [JsonPropertyName("conduction_ratio")] public double ConductionRatio { get; set; }
+        [JsonPropertyName("book")] public WaveformFilterBookDto? Book { get; set; }
+    }
+
     public sealed class WaveformResultDto
     {
         [JsonPropertyName("source_id")] public string SourceId { get; set; } = "";
@@ -872,6 +901,7 @@ namespace CircuitAnalyzer.WPF.Services
         [JsonPropertyName("conduction_angle_deg")] public double? ConductionAngleDeg { get; set; }
         [JsonPropertyName("levels")] public List<WaveformLevelDto>? Levels { get; set; }
         [JsonPropertyName("clamper")] public WaveformClamperDto? Clamper { get; set; }
+        [JsonPropertyName("filter")] public WaveformFilterDto? Filter { get; set; }
     }
 
     public sealed class AnalysisResponseDto

@@ -273,6 +273,13 @@ namespace CircuitAnalyzer.WPF
                     SetZoom(zoomVal / 100.0);
                 }
 
+                // Sonuç kartlarının (dalga grafiği, filtre bloğu…) görüntüsü için: --results Sonuçlar sekmesini açar
+                if (cmd.Contains("--results", StringComparer.OrdinalIgnoreCase))
+                {
+                    AnalysisPanel.SelectExplanationView(false);
+                    await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }
+
                 // Akım ışığı: --select R5 elemanı seçer (kolu yanar, cam kart açılır), --fps kare hızını yazar
                 int sel = Array.FindIndex(cmd, a => string.Equals(a, "--select", StringComparison.OrdinalIgnoreCase));
                 if (sel >= 0 && sel + 1 < cmd.Length
@@ -760,26 +767,37 @@ namespace CircuitAnalyzer.WPF
 
             var paginator = ((System.Windows.Documents.IDocumentPaginatorSource)doc).DocumentPaginator;
             paginator.PageSize = new Size(793.7, 1122.5);
+            paginator.ComputePageCount();
 
-            var page = paginator.GetPage(0);
             int width = (int)Math.Ceiling(paginator.PageSize.Width);
             int height = (int)Math.Ceiling(paginator.PageSize.Height);
-
-            var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-            var visual = new DrawingVisual();
-            using (var dc = visual.RenderOpen())
-            {
-                var bgBrush = (Brush)doc.FindResource("Brush.Bg.Surface");
-                dc.DrawRectangle(bgBrush, null, new Rect(0, 0, width, height));
-                dc.DrawRectangle(new VisualBrush(page.Visual), null, new Rect(0, 0, width, height));
-            }
-            rtb.Render(visual);
-
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(rtb));
             Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
-            using var stream = File.Create(outputPath);
-            encoder.Save(stream);
+
+            // Sonuç kartları (dalga grafiği, filtre bloğu…) çoğu zaman 2. sayfadan sonra gelir:
+            // ilk sayfa verilen ada, sonrakiler "-2", "-3"… ekiyle yazılır (en fazla 8 sayfa)
+            int pages = Math.Min(paginator.PageCount, 8);
+            for (int n = 0; n < pages; n++)
+            {
+                var page = paginator.GetPage(n);
+                var rtb = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                var visual = new DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                {
+                    var bgBrush = (Brush)doc.FindResource("Brush.Bg.Surface");
+                    dc.DrawRectangle(bgBrush, null, new Rect(0, 0, width, height));
+                    dc.DrawRectangle(new VisualBrush(page.Visual), null, new Rect(0, 0, width, height));
+                }
+                rtb.Render(visual);
+
+                string path = n == 0
+                    ? outputPath
+                    : Path.Combine(Path.GetDirectoryName(outputPath)!,
+                        $"{Path.GetFileNameWithoutExtension(outputPath)}-{n + 1}{Path.GetExtension(outputPath)}");
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(rtb));
+                using var stream = File.Create(path);
+                encoder.Save(stream);
+            }
         }
 
         private async Task RunTourShotAsync(TourShotOptions options)

@@ -279,7 +279,9 @@ def test_two_separate_sine_sources_still_refused(client):
 
 
 def test_center_tap_with_capacitor_refused(client):
-    net = CT_SI_SI + "\nC1 2 0 100u"
+    # Faz 4c-4 ile yüke paralel tek kondansatör filtre olarak çözülür;
+    # iki kondansatörlü (desteklenmeyen) yerleşim hâlâ reddedilir.
+    net = CT_SI_SI + "\nC1 2 0 100u\nC2 2 0 10u"
     d = analyze(client, net, status=422)
     assert d["detail"]
 

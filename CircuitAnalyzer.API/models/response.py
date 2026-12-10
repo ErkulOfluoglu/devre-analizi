@@ -915,6 +915,35 @@ class WaveformClamperInfo(BaseModel):
         default=None, description="τ < 5·T ise kitap varsayımı uyarısı; aksi hâlde null")
 
 
+class WaveformFilterBook(BaseModel):
+    """Kondansatör filtreli doğrultucuda ders notları (s. 275) yaklaşık formül değerleri."""
+    v_r: float = Field(..., description="Kitap tepeden tepeye dalgalılık gerilimi V_r = |V_O,tepe|/(f_r·R_L·C) (V)")
+    v_dc: float = Field(..., description="Kitap ortalama (DC) çıkış gerilimi V_DC = (1 − 1/(2·f_r·R_L·C))·V_O,tepe (V)")
+    rf: float = Field(..., description="Kitap dalgalılık (ripıl) faktörü Rf = V_r/|V_DC|")
+    ratio: float = Field(..., description="Kitap V_r / |V_O,tepe| oranı (ör. 0,10 = %10)")
+    within_10pct: bool = Field(..., description="True: V_r ≤ %10·|V_O,tepe| (kitap yaklaşık koşulu sağlanır)")
+
+
+class WaveformFilterInfo(BaseModel):
+    """Kondansatör filtreli doğrultucu özeti; filtresiz Dalga Şekli çözümlerinde null."""
+    capacitor_id: str = Field(..., description="Filtre kondansatörünün kimliği (ör: C1)")
+    load_id: str = Field(..., description="Yük direncinin kimliği (ör: R1)")
+    c: float = Field(..., description="Filtre sığası C (F)")
+    r_l: float = Field(..., description="Yük direnci R_L (Ω)")
+    tau: float = Field(..., description="Boşalma zaman sabitesi τ = R_L·C (s)")
+    ripple_frequency: float = Field(..., description="Dalgalılık frekansı f_r (yarım dalga: f, tam dalga: 2f) (Hz)")
+    drop: float = Field(..., description="İletim yolundaki toplam diyot gerilim düşümü n·V_T (V)")
+    v_peak: float = Field(..., description="Kondansatörsüz doğrultulmuş tepe gerilim V_O,tepe (V, işaretli)")
+    v_max: float = Field(..., description="Kararlı hâl en büyük çıkış gerilimi V_O,max (V)")
+    v_min: float = Field(..., description="Kararlı hâl en küçük çıkış gerilimi V_O,min (V)")
+    v_r: float = Field(..., description="Sayısal tepeden tepeye dalgalılık gerilimi V_r = V_max − V_min (V)")
+    v_dc: float = Field(..., description="Kararlı hâl sayısal ortalama (DC) çıkış gerilimi (V)")
+    rf: float = Field(..., description="Sayısal dalgalılık (ripıl) faktörü Rf = V_r/|V_DC|")
+    conduction_ratio: float = Field(..., description="Diyotların iletimde kaldığı süre oranı (0..1)")
+    book: Optional[WaveformFilterBook] = Field(
+        default=None, description="Sinüs ve tek V_T'li devrede kitap formülleri (V_r < |V_O,tepe| ise); aksi hâlde null")
+
+
 class WaveformSummary(BaseModel):
     """Dalga Şekli (WAVEFORM) yöntemi özeti: iki periyotluk tarama, iletim aralıkları ve V_DC."""
     source_id: str = Field(..., description="Zamanla değişen gerilim kaynağının kimliği")
@@ -939,6 +968,8 @@ class WaveformSummary(BaseModel):
         default=None, description="Yalnızca kare dalgada iki seviyenin giriş/çıkış özeti; aksi hâlde null")
     clamper: Optional[WaveformClamperInfo] = Field(
         default=None, description="Yalnızca kenetleme (clamper) devresinde dolu; aksi hâlde null")
+    filter: Optional[WaveformFilterInfo] = Field(
+        default=None, description="Yalnızca kondansatör filtreli doğrultucuda dolu; aksi hâlde null")
 
 
 class AnalysisResults(BaseModel):

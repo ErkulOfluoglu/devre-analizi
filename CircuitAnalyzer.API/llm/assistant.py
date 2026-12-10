@@ -714,6 +714,27 @@ def known_values(parsed: ParsedCircuit, results: AnalysisResults, frequency: Opt
             put(cl.input_swing, "V")
             put(cl.output_swing, "V")
             put(cl.tau, "s")
+        if wf.filter is not None:
+            fl = wf.filter
+            put(fl.c, "F")
+            put(fl.r_l, "Ω")
+            put(fl.tau, "s")
+            put(fl.ripple_frequency, "Hz")
+            put(fl.drop, "V")
+            put(fl.v_peak, "V")
+            put(fl.v_max, "V")
+            put(fl.v_min, "V")
+            put(fl.v_r, "V")
+            put(fl.v_dc, "V")
+            put(fl.rf)
+            put(fl.rf * 100.0, "%")
+            put(fl.conduction_ratio * 100.0, "%")
+            if fl.book is not None:
+                put(fl.book.v_r, "V")
+                put(fl.book.v_dc, "V")
+                put(fl.book.rf)
+                put(fl.book.rf * 100.0, "%")
+                put(fl.book.ratio * 100.0, "%")
     ll = getattr(results, "load_line", None)
     if ll is not None:
         put(ll.v_th, "V")
